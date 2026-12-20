@@ -3,7 +3,6 @@
 > **This integration was fully generated with [Claude](https://claude.ai) by Anthropic.**
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
-[![Default](https://img.shields.io/badge/Default-Integration-blue.svg?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Andries%20Muylaert-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/AndriesMuylaert)
 
 A Home Assistant Lovelace custom card for the **Renson Camargue** pergola, using the [OverKiz](https://www.home-assistant.io/integrations/overkiz/) integration.
