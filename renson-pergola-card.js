@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 2.0.0
+ * Version: 3.0.0
  */
 
-const CARD_VERSION = '2.0.0';
+const CARD_VERSION = '3.0.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
