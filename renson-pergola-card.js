@@ -270,8 +270,8 @@ const G = {
   postW: 12,
   roofY: 24,
   roofH: 50,
-  screenTop: 90,
-  screenH: 184, // = screen height (3 m by default)
+  screenTop: 74, // screens hang straight from the roof / ceiling
+  screenH: 200, // = screen height (3 m by default); a small gap stays above the floor
   ground: 284,
   barW: 12,
   leftBarX: 96,
@@ -290,6 +290,7 @@ const COLORS = {
   ledOff: '#546e7a',
   text: 'rgba(255,255,255,0.55)',
   textMuted: '#7a8694',
+  label: 'rgba(255,255,255,0.7)',
 };
 
 const f1 = (n) => Math.round(n * 10) / 10;
@@ -311,21 +312,26 @@ function layoutFront(front, innerX, innerW) {
   const x2 = innerX + innerW - widths[1];
   const gapStart = innerX + widths[0];
   const gap = x2 - gapStart;
+  const midPost = gap >= 6 ? { x: gapStart + (gap - Math.min(12, gap)) / 2, w: Math.min(12, gap) } : null;
+  // Screens run right up to the post (or to each other when there is no post).
+  const end1 = midPost ? midPost.x : gapStart + gap / 2;
+  const start2 = midPost ? midPost.x + midPost.w : gapStart + gap / 2;
   return {
     segs: [
-      { x: innerX, w: widths[0], s: front[0] },
-      { x: x2, w: widths[1], s: front[1] },
+      { x: innerX, w: end1 - innerX, s: front[0] },
+      { x: start2, w: innerX + innerW - start2, s: front[1] },
     ],
-    midPost: gap >= 6 ? { x: gapStart + (gap - Math.min(12, gap)) / 2, w: Math.min(12, gap) } : null,
+    midPost,
   };
 }
 
-function renderRoofs(m, lights) {
+function renderRoofs(m, lights, marks) {
   const out = [];
   const gap = 4;
   const usable = G.pergolaW - gap * (m.roofs.length - 1);
   const roofBottom = G.roofY + G.roofH;
   let rx = G.pergolaX;
+  const roofLabels = [];
 
   m.roofs.forEach((roof, ri) => {
     const w = (usable * roof.width) / 100;
@@ -333,6 +339,7 @@ function renderRoofs(m, lights) {
     rx += w + gap;
     out.push(`<rect x="${f1(x)}" y="${G.roofY}" width="${f1(w)}" height="${G.roofH}" rx="4" fill="${COLORS.roofBody}" stroke="${COLORS.roofStroke}" stroke-width="0.7"/>`);
 
+    roofLabels.push({ x, name: roof.name });
     const ledsHere = m.leds.filter((l) => l.roof === ri + 1);
     const panelSegs = [];
     const ledSegs = [];
@@ -356,6 +363,7 @@ function renderRoofs(m, lights) {
         const idx = clamp(Math.round((led.position / 100) * (n - 1)), 0, n - 1);
         const s = seg(idx);
         ledSegs.push({ led, d: s.d });
+        marks.push({ led, cx: s.cx });
         if (led.on && led.light_effect !== false) {
           lights.push({ x0: s.cx - dx, x1: s.cx + dx, spread: 26, intensity: led.intensity, source: roofBottom + 2 });
         }
@@ -367,6 +375,7 @@ function renderRoofs(m, lights) {
       ledsHere.forEach((led) => {
         const row = led.position < 50 ? 0 : 1;
         ledSegs.push({ led, d: `M${f1(x + 6)} ${rows[row]}H${f1(x + w - 6)}` });
+        marks.push({ led, cx: x + w * (row === 0 ? 0.35 : 0.65) });
         if (led.on && led.light_effect !== false) {
           lights.push({
             x0: x + 6,
@@ -385,6 +394,7 @@ function renderRoofs(m, lights) {
       out.push(`<path d="${d}" fill="none" stroke="${led.on ? COLORS.ledOn : COLORS.ledOff}" stroke-width="2"/>`);
     });
   });
+  out.labels = roofLabels;
   return out;
 }
 
@@ -404,6 +414,16 @@ function renderScreenTrack(x, w, pct, withLabel) {
   return out;
 }
 
+const LABEL_FONT = 'DM Mono, monospace';
+const clip = (text, max) => {
+  const t = String(text);
+  return t.length > max ? `${t.slice(0, Math.max(1, max - 1))}…` : t;
+};
+const labelText = (x, y, text, anchor, size) =>
+  `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${anchor || 'middle'}" font-size="${size || 13}" font-family="${LABEL_FONT}" fill="${COLORS.label}">${esc(text)}</text>`;
+
+const sideName = (name, fallback) => (/^(left|right) screen$/i.test(name) ? fallback : clip(name, 12));
+
 function renderPergolaSVG(m, opts) {
   const gx0 = G.pergolaX;
   const gx1 = G.pergolaX + G.pergolaW;
@@ -411,12 +431,27 @@ function renderPergolaSVG(m, opts) {
   const innerW = G.pergolaW - 2 * G.postW;
   const roofBottom = G.roofY + G.roofH;
   const lights = [];
+  const marks = [];
   const out = [];
+  const hasLedLabels = m.roofs.length > 0 && m.leds.length > 0;
+  const topPad = hasLedLabels ? 24 : 0;
+  const bottomPad = m.front.length || m.left.length || m.right.length ? 0 : -16;
 
   out.push(`<defs><linearGradient id="rpc-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffd54f" stop-opacity="0.45"/><stop offset="100%" stop-color="#ffd54f" stop-opacity="0"/></linearGradient></defs>`);
   out.push(`<ellipse cx="${(gx0 + gx1) / 2}" cy="${G.ground + 4}" rx="${G.pergolaW / 2 + 10}" ry="6" fill="#000" opacity="0.25"/>`);
 
-  if (m.roofs.length) out.push(...renderRoofs(m, lights));
+  if (m.roofs.length) {
+    const roofOut = renderRoofs(m, lights, marks);
+    out.push(...roofOut);
+    // Roof names above each roof, LED names (with dashed leader) above those
+    const roofLabelY = G.roofY - 8;
+    roofOut.labels.forEach((r) => out.push(labelText(r.x + 4, roofLabelY, clip(r.name, 22), 'start', 14)));
+    marks.forEach(({ led, cx }) => {
+      const y = roofLabelY - 24;
+      out.push(`<line x1="${f1(cx)}" y1="${y + 6}" x2="${f1(cx)}" y2="${G.roofY - 2}" stroke="${COLORS.textMuted}" stroke-width="0.8" stroke-dasharray="3 3"/>`);
+      out.push(labelText(cx, y, `${clip(led.name, 14)}${led.on ? '' : ' (off)'}`, 'middle', 14));
+    });
+  }
 
   // Posts
   const postTop = m.roofs.length ? roofBottom : G.screenTop - 12;
@@ -426,18 +461,21 @@ function renderPergolaSVG(m, opts) {
   // Front screens
   const { segs, midPost } = layoutFront(m.front, innerX, innerW);
   if (midPost) {
-    out.push(`<rect x="${f1(midPost.x)}" y="${G.screenTop - 12}" width="${f1(midPost.w)}" height="${G.ground - G.screenTop + 12}" fill="${COLORS.post}"/>`);
+    out.push(`<rect x="${f1(midPost.x)}" y="${postTop}" width="${f1(midPost.w)}" height="${G.ground - postTop}" fill="${COLORS.post}"/>`);
   }
-  segs.forEach(({ x, w, s }) => out.push(...renderScreenTrack(x, w, s.pct, true)));
+  segs.forEach(({ x, w, s }) => {
+    out.push(...renderScreenTrack(x, w, s.pct, true));
+    out.push(labelText(x + w / 2, G.ground + 24, clip(s.name, Math.floor(w / 7.6)), 'middle', 13));
+  });
 
   // Side screens (small bars next to the pergola)
   if (m.left.length) {
     out.push(...renderScreenTrack(G.leftBarX, G.barW, m.left[0].pct, false));
-    out.push(`<text x="${G.leftBarX + G.barW / 2}" y="${G.ground + 24}" text-anchor="middle" font-size="16" font-family="DM Mono, monospace" fill="${COLORS.textMuted}">${m.left[0].pct}%</text>`);
+    out.push(labelText(G.leftBarX + G.barW / 2, G.ground + 24, `${sideName(m.left[0].name, 'Left')} ${m.left[0].pct}%`, 'middle', 13));
   }
   if (m.right.length) {
     out.push(...renderScreenTrack(G.rightBarX, G.barW, m.right[0].pct, false));
-    out.push(`<text x="${G.rightBarX + G.barW / 2}" y="${G.ground + 24}" text-anchor="middle" font-size="16" font-family="DM Mono, monospace" fill="${COLORS.textMuted}">${m.right[0].pct}%</text>`);
+    out.push(labelText(G.rightBarX + G.barW / 2, G.ground + 24, `${sideName(m.right[0].name, 'Right')} ${m.right[0].pct}%`, 'middle', 13));
   }
 
   // Downlight from lit LEDs
@@ -465,7 +503,7 @@ function renderPergolaSVG(m, opts) {
 
   out.push(`<line x1="${G.leftBarX - 16}" y1="${G.ground}" x2="${G.rightBarX + G.barW + 16}" y2="${G.ground}" stroke="#353b45" stroke-width="1"/>`);
 
-  return `<svg class="pergola-svg" viewBox="0 0 ${G.W} ${G.H}" xmlns="http://www.w3.org/2000/svg">${out.join('')}</svg>`;
+  return `<svg class="pergola-svg" viewBox="0 0 ${G.W} ${G.H + topPad + bottomPad}" xmlns="http://www.w3.org/2000/svg"><g transform="translate(0 ${topPad})">${out.join('')}</g></svg>`;
 }
 
 // ---------------------------------------------------------------------------
