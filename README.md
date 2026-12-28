@@ -81,10 +81,10 @@ leds:                          # max 3
     position: 50               # 0-100, where on that roof (default: spread evenly)
     my_button: button.led_1_my # optional, enables the My button and the 50% quick-set
     slider: number.led_1_pos   # optional, shows a position slider
-quick_set:
-  roofs: true                  # default true
-  screens: per_side            # all (default) | per_side | false
-  leds: true                   # default true
+quick_set:                     # each: all (default) | each | false
+  roofs: all                   # one row for all roofs, one row for each roof, or none
+  screens: each                # one row for all screens, one row for each screen, or none
+  leds: all                    # one row for all LEDs, one row for each LED, or none
 show_person: false             # optional, silhouette for scale
 screen_height: 3               # metres, only used to scale the person
 ```
@@ -98,7 +98,7 @@ screen_height: 3               # metres, only used to scale the person
 | `screens.front[]` | `entity` (required), `name`, `width` (%). If the total is below 100 the rest is drawn as a post. Over 100 is scaled down. |
 | `screens.left[]`, `screens.right[]` | `entity` (required), `name`. Drawn as a small bar beside the pergola. |
 | `leds[]` | `light` (required), `name`, `roof`, `position`, `my_button`, `slider`. |
-| `quick_set` | `roofs`, `screens` (`all`, `per_side`, `false`), `leds`. |
+| `quick_set` | `roofs`, `screens`, `leds`. Each is `all` (one row for all), `each` (one row for each roof / screen / LED) or `false` (no quick-set). Roofs and screens get 0 / 25 / 50 / 75 / 100 %, LEDs get 0 / 50 / 100 %. The old values `true` and `per_side` still work (`all` and `each`). |
 | `show_person`, `screen_height` | Optional person silhouette (1.75 m) drawn to the scale of the screens. |
 
 The card shows a clear error when a limit is exceeded (for example 3 roofs or 4 LEDs) or an `entity` is missing.
@@ -180,10 +180,10 @@ The **My** button sends the OverKiz "preferred position" command, which works if
 
 | Row | Action |
 |---|---|
-| Roofs (0 / 25 / 50 / 75 / 100 %) | `cover.set_cover_tilt_position` with the chosen `tilt_position` on every roof. |
-| Screens (0 / 25 / 50 / 75 / 100 %) | `cover.set_cover_position` with the chosen `position`. With `screens: all` one row sets every screen; with `per_side` each side (front, left, right) has its own row. |
-| LEDs, 0 % | `light.turn_off` on every LED. |
-| LEDs, 50 % | `button.press` on the `my_button` of every LED that has one. |
+| Roofs (0 / 25 / 50 / 75 / 100 %) | `cover.set_cover_tilt_position` with the chosen `tilt_position`, on every roof (`all`) or on the roof the row belongs to (`each`). |
+| Screens (0 / 25 / 50 / 75 / 100 %) | `cover.set_cover_position` with the chosen `position`. With `all` one row sets every screen; with `each` every screen has its own row. |
+| LEDs, 0 % | `light.turn_off` on every LED (`all`) or on one LED (`each`). |
+| LEDs, 50 % | `button.press` on the `my_button` of every LED that has one (or of the one LED, with `each`). |
 | LEDs, 100 % | `light.turn_on` on every LED. |
 
 > **Why only 3 LED buttons?** On the Camargue hardware the LED position entity does not give real dimming: the remote only produces a visible change through its "My" button (a preset around 50%), with on and off as the only other reliable states. Quick-set buttons for 25% and 75% would do nothing, so they are not offered.

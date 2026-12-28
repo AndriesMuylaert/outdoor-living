@@ -65,7 +65,7 @@ function tiltPct(stateObj) {
 //              left:  [{ entity, name? }]          (max 1),
 //              right: [{ entity, name? }]          (max 1) }
 //   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
-//   quick_set: { roofs: bool, screens: all|per_side|false, leds: bool }
+//   quick_set: { roofs: all|each|false, screens: all|each|false, leds: all|each|false }
 //   show_person, screen_height (metres)
 //
 // The previous flat keys (roof_cover, screen_left, ...) are translated
@@ -103,16 +103,18 @@ function normalizeWidths(items, mode) {
 
 function normalizeQuickSet(raw) {
   const qs = raw && typeof raw === 'object' ? raw : {};
-  let screens = qs.screens;
-  if (screens === true || screens === undefined) screens = 'all';
-  if (screens !== false && screens !== 'all' && screens !== 'per_side') {
-    throw new Error('quick_set.screens must be all, per_side or false');
-  }
-  return {
-    roofs: qs.roofs !== false,
-    screens,
-    leds: qs.leds !== false,
+  // Each group is false (no quick-set), 'all' (one row for the whole group) or
+  // 'each' (one row per roof / screen / LED). true and per_side are kept as aliases.
+  const mode = (key) => {
+    let v = qs[key];
+    if (v === true || v === undefined) v = 'all';
+    if (v === 'per_side') v = 'each';
+    if (v !== false && v !== 'all' && v !== 'each') {
+      throw new Error(`quick_set.${key} must be all, each or false`);
+    }
+    return v;
   };
+  return { roofs: mode('roofs'), screens: mode('screens'), leds: mode('leds') };
 }
 
 function normalizeOptions(raw) {
@@ -698,7 +700,7 @@ class RensonPergolaCard extends HTMLElement {
       </div>`;
   }
 
-  _pctRow({ icon, color, label, pct, buttons, bar = true }) {
+  _pctRow({ icon, color, label, pct, buttons, bar = true, extra = '' }) {
     return `
       <div class="control-row">
         <div class="ctrl-header">
@@ -710,6 +712,7 @@ class RensonPergolaCard extends HTMLElement {
         </div>
         ${bar ? `<div class="pct-bar-wrap"><div class="pct-bar" style="width:${pct}%"></div></div>` : ''}
         <div class="ctrl-btns">${buttons}</div>
+        ${extra}
       </div>`;
   }
 
@@ -734,18 +737,20 @@ class RensonPergolaCard extends HTMLElement {
 
   _roofSection(m) {
     if (!m.roofs.length) return '';
+    const mode = this._cfg.quick_set.roofs;
     const rows = m.roofs
-      .map((r) =>
+      .map((r, i) =>
         this._pctRow({
           icon: ICONS.home,
           color: r.pct > 0 ? 'var(--accent)' : 'var(--text-muted)',
           label: r.name,
           pct: r.pct,
           buttons: this._coverButtons('roof', r.entity, 'Open (tilt)', 'Close (tilt)'),
+          extra: mode === 'each' ? this._quickRow(`roof:${i}`, QUICK_PCTS) : '',
         }),
       )
       .join('');
-    const qs = this._cfg.quick_set.roofs ? this._quickRow('roofs', QUICK_PCTS) : '';
+    const qs = mode === 'all' ? this._quickRow('roofs', QUICK_PCTS) : '';
     return `<div class="section-label">${m.roofs.length > 1 ? 'Roofs' : 'Roof'}</div><div class="grid">${rows}</div>${qs}`;
   }
 
@@ -760,18 +765,18 @@ class RensonPergolaCard extends HTMLElement {
     const groups = sides
       .map(([side, list]) => {
         const rows = list
-          .map((s) =>
+          .map((s, i) =>
             this._pctRow({
               icon: ICONS.screen,
               color: s.pct > 0 ? 'var(--accent)' : 'var(--text-muted)',
               label: s.name,
               pct: s.pct,
               buttons: this._coverButtons('screen', s.entity, 'Open', 'Close'),
+              extra: mode === 'each' ? this._quickRow(`screen:${side}:${i}`, QUICK_PCTS) : '',
             }),
           )
           .join('');
-        const perSide = mode === 'per_side' ? this._quickRow(`screens:${side}`, QUICK_PCTS) : '';
-        return `<div class="grid">${rows}</div>${perSide}`;
+        return `<div class="grid">${rows}</div>`;
       })
       .join('');
     const all = mode === 'all' ? this._quickRow('screens:all', QUICK_PCTS) : '';
@@ -780,6 +785,7 @@ class RensonPergolaCard extends HTMLElement {
 
   _ledSection(m) {
     if (!m.leds.length) return '';
+    const mode = this._cfg.quick_set.leds;
     const rows = m.leds
       .map((l, i) => {
         const a = (act) => `data-act="${act}" data-kind="led" data-entity="${esc(l.light)}"`;
@@ -805,10 +811,11 @@ class RensonPergolaCard extends HTMLElement {
               ${my}
               ${this._btn(a('off'), 'Turn off', `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)}
             </div>
+            ${mode === 'each' ? this._quickRow(`led:${i}`, QUICK_LED_PCTS) : ''}
           </div>`;
       })
       .join('');
-    const qs = this._cfg.quick_set.leds ? this._quickRow('leds', QUICK_LED_PCTS) : '';
+    const qs = mode === 'all' ? this._quickRow('leds', QUICK_LED_PCTS) : '';
     return `<div class="section-label">Lighting</div><div class="grid">${rows}</div>${qs}`;
   }
 
@@ -849,23 +856,23 @@ class RensonPergolaCard extends HTMLElement {
 
   _quickSet(target, pct) {
     const c = this._cfg;
-    if (target === 'roofs') {
-      c.roofs.forEach((r) => this._callService('cover', 'set_cover_tilt_position', r.entity, { tilt_position: pct }));
-    } else if (target.startsWith('screens:')) {
-      const which = target.split(':')[1];
-      const sides = which === 'all' ? ['front', 'left', 'right'] : [which];
-      sides.forEach((side) =>
-        c.screens[side].forEach((s) => this._callService('cover', 'set_cover_position', s.entity, { position: pct })),
-      );
-    } else if (target === 'leds') {
-      // The LED position slider does not dim on this hardware: only off, the
-      // "My" preset (about 50%) and on are reliable.
-      c.leds.forEach((l) => {
+    const roofs = (list) => list.forEach((r) => this._callService('cover', 'set_cover_tilt_position', r.entity, { tilt_position: pct }));
+    const screens = (list) => list.forEach((s) => this._callService('cover', 'set_cover_position', s.entity, { position: pct }));
+    // The LED position slider does not dim on this hardware: only off, the
+    // "My" preset (about 50%) and on are reliable.
+    const leds = (list) =>
+      list.forEach((l) => {
         if (pct <= 0) this._callService('light', 'turn_off', l.light);
         else if (pct >= 100) this._callService('light', 'turn_on', l.light);
         else if (l.my_button) this._callService('button', 'press', l.my_button);
       });
-    }
+    const [kind, a, b] = target.split(':');
+    if (target === 'roofs') roofs(c.roofs);
+    else if (kind === 'roof') roofs(c.roofs.slice(Number(a), Number(a) + 1));
+    else if (target === 'screens:all') screens(['front', 'left', 'right'].flatMap((side) => c.screens[side]));
+    else if (kind === 'screen') screens((c.screens[a] || []).slice(Number(b), Number(b) + 1));
+    else if (target === 'leds') leds(c.leds);
+    else if (kind === 'led') leds(c.leds.slice(Number(a), Number(a) + 1));
   }
 
   // ---- HA hooks -----------------------------------------------------------
@@ -966,6 +973,17 @@ class RensonPergolaCardEditor extends HTMLElement {
     return `<label class="f"><span>${esc(label)}</span><select data-path="${path}" data-type="select">${opts}</select></label>`;
   }
 
+  _quickSetBlock(key, enableLabel, allLabel, eachLabel, buttons) {
+    const v = getPath(this._config, `quick_set.${key}`);
+    const mode = v === undefined || v === true ? 'all' : v === 'per_side' ? 'each' : v;
+    const on = mode !== false;
+    const radio = (val, text) =>
+      `<label class="f row sub"><input type="radio" name="qs-${key}" data-path="quick_set.${key}" data-type="radio" value="${val}" ${mode === val ? 'checked' : ''}/><span>${esc(text)} <small>(${esc(buttons)})</small></span></label>`;
+    return `
+      <label class="f row"><input type="checkbox" data-qs-enable="${key}" ${on ? 'checked' : ''}/><span>${esc(enableLabel)}</span></label>
+      ${on ? radio('all', allLabel) + radio('each', eachLabel) : ''}`;
+  }
+
   _picker(label, path, domain) {
     return `<div class="f"><span>${esc(label)}</span><ha-entity-picker data-path="${path}" data-domain="${domain}"></ha-entity-picker></div>`;
   }
@@ -997,6 +1015,8 @@ class RensonPergolaCardEditor extends HTMLElement {
         .f { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 13px; }
         .f.row { flex-direction: row; align-items: center; gap: 8px; }
         .f input[type=text], .f input[type=number], .f select { padding: 8px; border-radius: 6px; border: 1px solid var(--divider-color, #888); background: var(--card-background-color, #fff); color: var(--primary-text-color, #000); }
+        .f.sub { margin-left: 28px; }
+        .f small { opacity: 0.6; }
         .item { border: 1px solid var(--divider-color, #888); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
         .item-head { display: flex; justify-content: space-between; align-items: center; }
         button { cursor: pointer; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--divider-color, #888); background: transparent; color: var(--primary-text-color, #000); }
@@ -1022,11 +1042,11 @@ class RensonPergolaCardEditor extends HTMLElement {
         ${this._picker('Position slider (optional)', `${p}.slider`, 'number')}
       `, 'Add LED')}
       <h3>Quick-set rows</h3>
-      ${this._check('Roofs', 'quick_set.roofs', true)}
-      ${this._select('Screens', 'quick_set.screens', [['all', 'One row for all screens'], ['per_side', 'One row per side'], ['false', 'Off']], 'all')}
-      ${this._check('LEDs', 'quick_set.leds', true)}
+      ${this._quickSetBlock('roofs', 'Enable quick-set for the roof(s)', 'One row for all roofs', 'One row for each roof', '0%, 25%, 50%, 75%, 100%')}
+      ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', 'One row for all screens', 'One row for each screen', '0%, 25%, 50%, 75%, 100%')}
+      ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', 'One row for all LEDs', 'One row for each LED', '0%, 50%, 100%')}
       <h3>Display</h3>
-      ${this._check('Show a person for scale', 'show_person', false)}
+      ${this._check('Show silhouette of a person', 'show_person', false)}
       ${this._text('Screen height (m)', 'screen_height', 'number', 'min="1" max="6" step="0.1"')}
     `;
 
@@ -1049,21 +1069,24 @@ class RensonPergolaCardEditor extends HTMLElement {
 
   _onInput(e) {
     const el = e.target;
+    if (el?.dataset?.qsEnable) {
+      // checkbox: on -> default "one row for all", off -> no quick-set row
+      this._update(`quick_set.${el.dataset.qsEnable}`, el.checked ? 'all' : false);
+      this._render();
+      return;
+    }
     const path = el?.dataset?.path;
     if (!path || el.tagName === 'HA-ENTITY-PICKER') return;
     const type = el.dataset.type;
     let value;
     if (type === 'bool') value = el.checked;
+    else if (type === 'radio') value = el.value;
     else if (type === 'number') value = el.value === '' ? '' : Number(el.value);
     else if (type === 'select') {
       value = el.value;
-      if (path === 'quick_set.screens' && value === 'false') value = false;
       if (/\.roof$/.test(path)) value = Number(value);
     } else value = el.value;
-    // keep defaults out of the saved config
-    if (path === 'quick_set.roofs' || path === 'quick_set.leds') value = value === true ? true : false;
     this._update(path, value);
-    if (path === 'quick_set.screens' && value === false) setPath(this._config, path, false);
   }
 
   _onClick(e) {
