@@ -65,7 +65,7 @@ function tiltPct(stateObj) {
 //              left:  [{ entity, name? }]          (max 1),
 //              right: [{ entity, name? }]          (max 1) }
 //   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
-//   quick_set: { roofs: all|each|false, screens: all|each|false, leds: all|each|false }
+//   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
 //   show_person, screen_height (metres)
 //
 // The previous flat keys (roof_cover, screen_left, ...) are translated
@@ -109,8 +109,9 @@ function normalizeQuickSet(raw) {
     let v = qs[key];
     if (v === true || v === undefined) v = 'all';
     if (v === 'per_side') v = 'each';
-    if (v !== false && v !== 'all' && v !== 'each') {
-      throw new Error(`quick_set.${key} must be all, each or false`);
+    if (v === 'grouped' && key !== 'screens') v = 'invalid';
+    if (v !== false && v !== 'all' && v !== 'each' && v !== 'grouped') {
+      throw new Error(`quick_set.${key} must be all, each${key === 'screens' ? ', grouped' : ''} or false`);
     }
     return v;
   };
@@ -772,11 +773,12 @@ class RensonPergolaCard extends HTMLElement {
               label: s.name,
               pct: s.pct,
               buttons: this._coverButtons('screen', s.entity, 'Open', 'Close'),
-              extra: mode === 'each' ? this._quickRow(`screen:${side}:${i}`, QUICK_PCTS) : '',
+              extra: mode === 'each' || (mode === 'grouped' && side !== 'front') ? this._quickRow(`screen:${side}:${i}`, QUICK_PCTS) : '',
             }),
           )
           .join('');
-        return `<div class="grid">${rows}</div>`;
+        const frontRow = mode === 'grouped' && side === 'front' ? this._quickRow('screens:front', QUICK_PCTS) : '';
+        return `<div class="grid">${rows}</div>${frontRow}`;
       })
       .join('');
     const all = mode === 'all' ? this._quickRow('screens:all', QUICK_PCTS) : '';
@@ -870,6 +872,7 @@ class RensonPergolaCard extends HTMLElement {
     if (target === 'roofs') roofs(c.roofs);
     else if (kind === 'roof') roofs(c.roofs.slice(Number(a), Number(a) + 1));
     else if (target === 'screens:all') screens(['front', 'left', 'right'].flatMap((side) => c.screens[side]));
+    else if (kind === 'screens' && c.screens[a]) screens(c.screens[a]);
     else if (kind === 'screen') screens((c.screens[a] || []).slice(Number(b), Number(b) + 1));
     else if (target === 'leds') leds(c.leds);
     else if (kind === 'led') leds(c.leds.slice(Number(a), Number(a) + 1));
@@ -973,15 +976,15 @@ class RensonPergolaCardEditor extends HTMLElement {
     return `<label class="f"><span>${esc(label)}</span><select data-path="${path}" data-type="select">${opts}</select></label>`;
   }
 
-  _quickSetBlock(key, enableLabel, allLabel, eachLabel, buttons) {
+  _quickSetBlock(key, enableLabel, options) {
     const v = getPath(this._config, `quick_set.${key}`);
     const mode = v === undefined || v === true ? 'all' : v === 'per_side' ? 'each' : v;
     const on = mode !== false;
-    const radio = (val, text) =>
-      `<label class="f row sub"><input type="radio" name="qs-${key}" data-path="quick_set.${key}" data-type="radio" value="${val}" ${mode === val ? 'checked' : ''}/><span>${esc(text)} <small>(${esc(buttons)})</small></span></label>`;
+    const radio = ([val, text]) =>
+      `<label class="f row sub"><input type="radio" name="qs-${key}" data-path="quick_set.${key}" data-type="radio" value="${val}" ${mode === val ? 'checked' : ''}/><span>${esc(text)}</span></label>`;
     return `
       <label class="f row"><input type="checkbox" data-qs-enable="${key}" ${on ? 'checked' : ''}/><span>${esc(enableLabel)}</span></label>
-      ${on ? radio('all', allLabel) + radio('each', eachLabel) : ''}`;
+      ${on ? options.map(radio).join('') : ''}`;
   }
 
   _picker(label, path, domain) {
@@ -1041,10 +1044,10 @@ class RensonPergolaCardEditor extends HTMLElement {
         ${this._picker('My button (optional)', `${p}.my_button`, 'button')}
         ${this._picker('Position slider (optional)', `${p}.slider`, 'number')}
       `, 'Add LED')}
-      <h3>Quick-set rows</h3>
-      ${this._quickSetBlock('roofs', 'Enable quick-set for the roof(s)', 'One row for all roofs', 'One row for each roof', '0%, 25%, 50%, 75%, 100%')}
-      ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', 'One row for all screens', 'One row for each screen', '0%, 25%, 50%, 75%, 100%')}
-      ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', 'One row for all LEDs', 'One row for each LED', '0%, 50%, 100%')}
+      <h3>Show or hide the Quick-set buttons</h3>
+      ${this._quickSetBlock('roofs', 'Enable quick-set for the roof(s)', [['all', 'One row for all roofs'], ['each', 'One row for each roof']])}
+      ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
+      ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', [['all', 'One row for all LEDs'], ['each', 'One row for each LED']])}
       <h3>Display</h3>
       ${this._check('Show silhouette of a person', 'show_person', false)}
       ${this._text('Screen height (m)', 'screen_height', 'number', 'min="1" max="6" step="0.1"')}
