@@ -1,70 +1,567 @@
 /**
- * Renson Camarque Pergola Card
- * A custom Home Assistant Lovelace card for the Renson Camarque pergola
+ * Renson Pergola Card
+ * A configurable Home Assistant Lovelace card for Renson pergolas (e.g. Camargue)
  * via the OverKiz integration.
  *
- * GitHub: https://github.com/AndriesMuylaert/Outdoor-living
- * Version: 1.3.1
+ * GitHub: https://github.com/AndriesMuylaert/outdoor-living
+ * Version: 2.0.0
  */
 
-const CARD_VERSION = '1.3.1';
+const CARD_VERSION = '2.0.0';
 
-// Tilt % → visual open angle (0 = closed/flat, 100 = fully open/vertical)
-function tiltToAngle(pct) {
-  // 0% = louvres horizontal (closed), 100% = louvres near-vertical (open)
-  return (pct / 100) * 75; // max 75deg rotation
+// Maximum number of devices the card can draw and control.
+const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
+
+const ORIENTATIONS = ['vertical', 'horizontal'];
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
+
+function num(v, fallback) {
+  if (v === undefined || v === null || v === '') return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
-// Map raw HA cover position to display %
-// HA: 0=closed, 100=open  →  we show as-is
+function esc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+// Tilt % -> visual open angle in degrees (0 = closed/flat, 100 = 75deg)
+function tiltToAngle(pct) {
+  return (pct / 100) * 75;
+}
+
+// HA cover position (0..100). Falls back to the open/closed state.
 function coverPct(stateObj) {
   if (!stateObj) return 0;
-  const pos = stateObj.attributes.current_position;
-  if (pos !== undefined) return Math.round(pos);
+  const pos = stateObj.attributes?.current_position;
+  if (pos !== undefined && pos !== null) return Math.round(pos);
   if (stateObj.state === 'open') return 100;
-  if (stateObj.state === 'closed') return 0;
   return 0;
 }
 
 function tiltPct(stateObj) {
   if (!stateObj) return 0;
-  const pos = stateObj.attributes.current_tilt_position;
-  if (pos !== undefined) return Math.round(pos);
+  const pos = stateObj.attributes?.current_tilt_position;
+  if (pos !== undefined && pos !== null) return Math.round(pos);
   if (stateObj.state === 'open') return 100;
-  if (stateObj.state === 'closed') return 0;
   return 0;
 }
 
-function snapPct(val) {
-  const snaps = [0, 25, 50, 75, 100];
-  return snaps.reduce((prev, curr) =>
-    Math.abs(curr - val) < Math.abs(prev - val) ? curr : prev
-  );
+// ---------------------------------------------------------------------------
+// Configuration
+//
+// New schema:
+//   roofs:   [{ entity, name?, orientation?: vertical|horizontal, width? }]   (max 2)
+//   screens: { front: [{ entity, name?, width? }]  (max 2),
+//              left:  [{ entity, name? }]          (max 1),
+//              right: [{ entity, name? }]          (max 1) }
+//   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
+//   quick_set: { roofs: bool, screens: all|per_side|false, leds: bool }
+//   show_person, screen_height (metres)
+//
+// The previous flat keys (roof_cover, screen_left, ...) are translated
+// automatically so existing dashboards keep working.
+// ---------------------------------------------------------------------------
+
+function asList(value, key, max) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new Error(`${key} must be a list`);
+  if (value.length > max) {
+    throw new Error(`${key}: at most ${max} item${max === 1 ? '' : 's'} allowed (got ${value.length})`);
+  }
+  return value;
 }
+
+function entityId(item, path) {
+  const id = typeof item === 'string' ? item : item?.entity;
+  if (!id || typeof id !== 'string') throw new Error(`${path}.entity is required`);
+  return id;
+}
+
+// Share 100% between items; honour given widths. mode 'fill' scales to exactly
+// 100, mode 'max' only scales down when the total exceeds 100.
+function normalizeWidths(items, mode) {
+  if (!items.length) return items;
+  const share = 100 / items.length;
+  const widths = items.map((i) => {
+    const w = num(i.width, share);
+    return w > 0 ? w : share;
+  });
+  const total = widths.reduce((a, b) => a + b, 0);
+  const scale = mode === 'fill' ? 100 / total : total > 100 ? 100 / total : 1;
+  return items.map((item, idx) => ({ ...item, width: widths[idx] * scale }));
+}
+
+function normalizeQuickSet(raw) {
+  const qs = raw && typeof raw === 'object' ? raw : {};
+  let screens = qs.screens;
+  if (screens === true || screens === undefined) screens = 'all';
+  if (screens !== false && screens !== 'all' && screens !== 'per_side') {
+    throw new Error('quick_set.screens must be all, per_side or false');
+  }
+  return {
+    roofs: qs.roofs !== false,
+    screens,
+    leds: qs.leds !== false,
+  };
+}
+
+function normalizeOptions(raw) {
+  const height = num(raw.screen_height, 3);
+  return {
+    show_person: raw.show_person === true,
+    screen_height: height > 0 ? height : 3,
+    light_effect: raw.light_effect !== false,
+  };
+}
+
+function normalizeNew(raw) {
+  const roofsRaw = asList(raw.roofs, 'roofs', LIMITS.roofs);
+  const screensRaw = raw.screens && typeof raw.screens === 'object' ? raw.screens : {};
+  const front = asList(screensRaw.front, 'screens.front', LIMITS.front);
+  const left = asList(screensRaw.left, 'screens.left', LIMITS.left);
+  const right = asList(screensRaw.right, 'screens.right', LIMITS.right);
+  const ledsRaw = asList(raw.leds, 'leds', LIMITS.leds);
+
+  if (!roofsRaw.length && !front.length && !left.length && !right.length && !ledsRaw.length) {
+    throw new Error('Configure at least one roof, screen or LED');
+  }
+
+  const roofs = normalizeWidths(
+    roofsRaw.map((r, i) => {
+      const orientation = r.orientation || 'vertical';
+      if (!ORIENTATIONS.includes(orientation)) {
+        throw new Error(`roofs[${i}].orientation must be vertical or horizontal`);
+      }
+      return {
+        entity: entityId(r, `roofs[${i}]`),
+        name: r.name || (roofsRaw.length > 1 ? `Roof ${i + 1}` : 'Roof'),
+        orientation,
+        width: r.width,
+      };
+    }),
+    'fill',
+  );
+
+  const mapScreens = (list, side, label) =>
+    list.map((s, i) => ({
+      entity: entityId(s, `screens.${side}[${i}]`),
+      name: s.name || (list.length > 1 ? `${label} ${i + 1}` : label),
+      width: s.width,
+      side,
+    }));
+
+  const screens = {
+    front: normalizeWidths(mapScreens(front, 'front', 'Front screen'), 'max'),
+    left: mapScreens(left, 'left', 'Left screen'),
+    right: mapScreens(right, 'right', 'Right screen'),
+  };
+
+  const leds = ledsRaw.map((l, i) => {
+    const roofIdx = clamp(Math.round(num(l.roof, 1)), 1, Math.max(1, roofs.length));
+    return {
+      light: entityId({ entity: l.light || l.entity }, `leds[${i}]`).toString(),
+      name: l.name || `LED ${i + 1}`,
+      roof: roofIdx,
+      position: clamp(num(l.position, Math.round(((i + 1) / (ledsRaw.length + 1)) * 100)), 0, 100),
+      my_button: l.my_button || null,
+      slider: l.slider || null,
+    };
+  });
+
+  return {
+    name: raw.name || 'Renson Pergola',
+    subtitle: raw.subtitle || 'Renson · OverKiz',
+    roofs,
+    screens,
+    leds,
+    quick_set: normalizeQuickSet(raw.quick_set),
+    options: normalizeOptions(raw),
+    legacy: false,
+  };
+}
+
+// Old flat configuration (v1.x): 1 roof, 2 front screens (60/30), 2 LEDs (60/30).
+function normalizeLegacy(raw) {
+  const migrated = {
+    name: raw.name || 'Renson Camargue',
+    subtitle: raw.subtitle,
+    roofs: [{ entity: raw.roof_cover || 'cover.camargue_roof', name: 'Roof', orientation: 'vertical' }],
+    screens: {
+      front: [
+        { entity: raw.screen_left || 'cover.camargue_screen_left', name: 'Screen Left', width: 60 },
+        { entity: raw.screen_right || 'cover.camargue_screen_right', name: 'Screen Right', width: 30 },
+      ],
+    },
+    leds: [
+      {
+        light: raw.led_left || 'light.camargue_led_left',
+        name: 'LED Left',
+        roof: 1,
+        position: 60,
+        my_button: raw.led_left_button || 'button.camargue_led_li_my_position',
+        slider: raw.led_left_slider || 'number.camargue_led_li_my_position',
+      },
+      {
+        light: raw.led_right || 'light.camargue_led_right',
+        name: 'LED Right',
+        roof: 1,
+        position: 30,
+        my_button: raw.led_right_button || 'button.camargue_led_rec_my_position',
+        slider: raw.led_right_slider || 'number.camargue_led_rec_my_position',
+      },
+    ],
+    quick_set: raw.quick_set,
+    show_person: raw.show_person,
+    screen_height: raw.screen_height,
+    light_effect: raw.light_effect,
+  };
+  const cfg = normalizeNew(migrated);
+  cfg.legacy = true;
+  return cfg;
+}
+
+function normalizeConfig(raw) {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid configuration');
+  const isNew = raw.roofs !== undefined || raw.screens !== undefined || raw.leds !== undefined;
+  return isNew ? normalizeNew(raw) : normalizeLegacy(raw);
+}
+
+// Plain config (new schema) derived from a normalised one. Used by the editor to
+// migrate legacy configs.
+function toPlainConfig(cfg) {
+  const strip = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined));
+  const out = {
+    type: 'custom:renson-pergola-card',
+    name: cfg.name,
+    roofs: cfg.roofs.map((r) => strip({ entity: r.entity, name: r.name, orientation: r.orientation, width: Math.round(r.width) })),
+    screens: {},
+    leds: cfg.leds.map((l) => strip({ light: l.light, name: l.name, roof: l.roof, position: l.position, my_button: l.my_button, slider: l.slider })),
+    quick_set: { ...cfg.quick_set },
+  };
+  ['front', 'left', 'right'].forEach((side) => {
+    if (cfg.screens[side].length) {
+      out.screens[side] = cfg.screens[side].map((s) => strip({ entity: s.entity, name: s.name, width: s.width === undefined ? undefined : Math.round(s.width) }));
+    }
+  });
+  if (cfg.options.show_person) out.show_person = true;
+  if (cfg.options.screen_height !== 3) out.screen_height = cfg.options.screen_height;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// SVG renderer (front view)
+// ---------------------------------------------------------------------------
+
+const G = {
+  W: 680,
+  H: 316,
+  pergolaX: 140,
+  pergolaW: 400,
+  postW: 12,
+  roofY: 24,
+  roofH: 50,
+  screenTop: 90,
+  screenH: 184, // = screen height (3 m by default)
+  ground: 284,
+  barW: 12,
+  leftBarX: 96,
+  rightBarX: 572,
+};
+
+const COLORS = {
+  roofBody: '#2c353c',
+  roofStroke: '#455a64',
+  panel: '#b0bec5',
+  post: '#546e7a',
+  track: '#546e7a',
+  drop: '#263238',
+  dropEdge: '#37474f',
+  ledOn: '#ffd54f',
+  ledOff: '#546e7a',
+  text: 'rgba(255,255,255,0.55)',
+  textMuted: '#7a8694',
+};
+
+const f1 = (n) => Math.round(n * 10) / 10;
+
+// Silhouette of a standing person, drawn in a 400-unit tall box (feet at y=400).
+const PERSON_PATHS = `
+  <path d="M-18 26C-20 10 -10 0 2 0C16 0 22 12 20 26C19 36 15 46 8 51L-6 52C-13 47 -17 38 -18 26Z"/>
+  <rect x="-8" y="48" width="16" height="14"/>
+  <path fill-rule="evenodd" d="M-8 58C-20 62 -40 66 -48 76C-56 86 -58 120 -60 150C-61 172 -50 190 -38 202L-36 212C-38 226 -40 236 -38 250C-38 300 -36 340 -32 372L-34 380C-48 384 -58 390 -62 398L-62 400L-14 400C-12 392 -12 384 -10 378C-8 340 -4 300 -2 262L2 262C4 300 8 340 10 378C12 384 12 392 14 400L62 400C64 398 58 390 46 384L36 380L34 372C38 340 40 300 42 250L52 238C58 232 58 224 56 214C58 190 60 160 58 130C57 104 56 90 50 78C44 68 28 62 8 58ZM-44 124L-36 120L-35 192L-42 188C-46 170 -46 146 -44 124Z"/>
+`;
+
+// Lay out the front screens inside the frame. Returns segments + optional middle post.
+function layoutFront(front, innerX, innerW) {
+  if (!front.length) return { segs: [], midPost: null };
+  const widths = front.map((s) => (innerW * s.width) / 100);
+  if (front.length === 1) {
+    return { segs: [{ x: innerX, w: widths[0], s: front[0] }], midPost: null };
+  }
+  const x2 = innerX + innerW - widths[1];
+  const gapStart = innerX + widths[0];
+  const gap = x2 - gapStart;
+  return {
+    segs: [
+      { x: innerX, w: widths[0], s: front[0] },
+      { x: x2, w: widths[1], s: front[1] },
+    ],
+    midPost: gap >= 6 ? { x: gapStart + (gap - Math.min(12, gap)) / 2, w: Math.min(12, gap) } : null,
+  };
+}
+
+function renderRoofs(m, lights) {
+  const out = [];
+  const gap = 4;
+  const usable = G.pergolaW - gap * (m.roofs.length - 1);
+  const roofBottom = G.roofY + G.roofH;
+  let rx = G.pergolaX;
+
+  m.roofs.forEach((roof, ri) => {
+    const w = (usable * roof.width) / 100;
+    const x = rx;
+    rx += w + gap;
+    out.push(`<rect x="${f1(x)}" y="${G.roofY}" width="${f1(w)}" height="${G.roofH}" rx="4" fill="${COLORS.roofBody}" stroke="${COLORS.roofStroke}" stroke-width="0.7"/>`);
+
+    const ledsHere = m.leds.filter((l) => l.roof === ri + 1);
+    const panelSegs = [];
+    const ledSegs = [];
+
+    if (roof.orientation === 'vertical') {
+      // Wide panels: each panel is as wide as half the roof height.
+      const chord = G.roofH / 2;
+      const spacing = chord + 3;
+      const n = Math.max(1, Math.floor((w - 6) / spacing));
+      const start = x + (w - (n - 1) * spacing) / 2;
+      const cy = G.roofY + G.roofH / 2;
+      const ang = (tiltToAngle(roof.pct) * Math.PI) / 180;
+      const dx = (chord / 2) * Math.cos(ang);
+      const dy = (chord / 2) * Math.sin(ang);
+      const seg = (idx) => {
+        const cx = start + idx * spacing;
+        return { cx, d: `M${f1(cx - dx)} ${f1(cy + dy)}L${f1(cx + dx)} ${f1(cy - dy)}` };
+      };
+      for (let i = 0; i < n; i++) panelSegs.push(seg(i).d);
+      ledsHere.forEach((led) => {
+        const idx = clamp(Math.round((led.position / 100) * (n - 1)), 0, n - 1);
+        const s = seg(idx);
+        ledSegs.push({ led, d: s.d });
+        if (led.on && led.light_effect !== false) {
+          lights.push({ x0: s.cx - dx, x1: s.cx + dx, spread: 26, intensity: led.intensity, source: roofBottom + 2 });
+        }
+      });
+    } else {
+      // Horizontal roof: two wide rows running along the full roof width.
+      const rows = [G.roofY + 13, G.roofY + 37];
+      rows.forEach((ry) => panelSegs.push(`M${f1(x + 6)} ${ry}H${f1(x + w - 6)}`));
+      ledsHere.forEach((led) => {
+        const row = led.position < 50 ? 0 : 1;
+        ledSegs.push({ led, d: `M${f1(x + 6)} ${rows[row]}H${f1(x + w - 6)}` });
+        if (led.on && led.light_effect !== false) {
+          lights.push({
+            x0: x + 6,
+            x1: x + w - 6,
+            spread: 6,
+            intensity: led.intensity * 0.6 * (row === 0 ? 0.5 : 1), // wide curtains read stronger, so tone them down
+            source: roofBottom + 2,
+          });
+        }
+      });
+    }
+
+    const panelWidth = roof.orientation === 'vertical' ? 5 : 20;
+    out.push(`<path d="${panelSegs.join('')}" fill="none" stroke="${COLORS.panel}" stroke-width="${panelWidth}" opacity="0.55"/>`);
+    ledSegs.forEach(({ led, d }) => {
+      out.push(`<path d="${d}" fill="none" stroke="${led.on ? COLORS.ledOn : COLORS.ledOff}" stroke-width="2"/>`);
+    });
+  });
+  return out;
+}
+
+function renderScreenTrack(x, w, pct, withLabel) {
+  const top = G.screenTop;
+  const h = G.screenH;
+  const fill = (h * clamp(pct, 0, 100)) / 100;
+  const out = [`<rect x="${f1(x)}" y="${top}" width="${f1(w)}" height="${h}" fill="none" stroke="${COLORS.track}" stroke-width="0.8" stroke-dasharray="4 4"/>`];
+  if (fill > 0) {
+    out.push(`<rect x="${f1(x)}" y="${top}" width="${f1(w)}" height="${f1(fill)}" fill="${COLORS.drop}"/>`);
+    out.push(`<rect x="${f1(x)}" y="${f1(top + fill - 3)}" width="${f1(w)}" height="3" fill="${COLORS.dropEdge}"/>`);
+    out.push(`<rect x="${f1(x)}" y="${top}" width="${f1(w)}" height="${f1(Math.min(8, fill))}" fill="#000" opacity="0.28"/>`);
+    if (withLabel && fill > 24) {
+      out.push(`<text x="${f1(x + w / 2)}" y="${f1(top + fill - 9)}" text-anchor="middle" font-size="16" font-family="DM Mono, monospace" fill="${COLORS.text}">${pct}%</text>`);
+    }
+  }
+  return out;
+}
+
+function renderPergolaSVG(m, opts) {
+  const gx0 = G.pergolaX;
+  const gx1 = G.pergolaX + G.pergolaW;
+  const innerX = gx0 + G.postW;
+  const innerW = G.pergolaW - 2 * G.postW;
+  const roofBottom = G.roofY + G.roofH;
+  const lights = [];
+  const out = [];
+
+  out.push(`<defs><linearGradient id="rpc-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffd54f" stop-opacity="0.45"/><stop offset="100%" stop-color="#ffd54f" stop-opacity="0"/></linearGradient></defs>`);
+  out.push(`<ellipse cx="${(gx0 + gx1) / 2}" cy="${G.ground + 4}" rx="${G.pergolaW / 2 + 10}" ry="6" fill="#000" opacity="0.25"/>`);
+
+  if (m.roofs.length) out.push(...renderRoofs(m, lights));
+
+  // Posts
+  const postTop = m.roofs.length ? roofBottom : G.screenTop - 12;
+  out.push(`<rect x="${gx0}" y="${postTop}" width="${G.postW}" height="${G.ground - postTop}" fill="${COLORS.post}"/>`);
+  out.push(`<rect x="${gx1 - G.postW}" y="${postTop}" width="${G.postW}" height="${G.ground - postTop}" fill="${COLORS.post}"/>`);
+
+  // Front screens
+  const { segs, midPost } = layoutFront(m.front, innerX, innerW);
+  if (midPost) {
+    out.push(`<rect x="${f1(midPost.x)}" y="${G.screenTop - 12}" width="${f1(midPost.w)}" height="${G.ground - G.screenTop + 12}" fill="${COLORS.post}"/>`);
+  }
+  segs.forEach(({ x, w, s }) => out.push(...renderScreenTrack(x, w, s.pct, true)));
+
+  // Side screens (small bars next to the pergola)
+  if (m.left.length) {
+    out.push(...renderScreenTrack(G.leftBarX, G.barW, m.left[0].pct, false));
+    out.push(`<text x="${G.leftBarX + G.barW / 2}" y="${G.ground + 24}" text-anchor="middle" font-size="16" font-family="DM Mono, monospace" fill="${COLORS.textMuted}">${m.left[0].pct}%</text>`);
+  }
+  if (m.right.length) {
+    out.push(...renderScreenTrack(G.rightBarX, G.barW, m.right[0].pct, false));
+    out.push(`<text x="${G.rightBarX + G.barW / 2}" y="${G.ground + 24}" text-anchor="middle" font-size="16" font-family="DM Mono, monospace" fill="${COLORS.textMuted}">${m.right[0].pct}%</text>`);
+  }
+
+  // Downlight from lit LEDs
+  if (opts.light_effect) {
+    const bottom = G.ground - 34;
+    lights.forEach((l) => {
+      const x0 = clamp(l.x0, innerX, innerX + innerW);
+      const x1 = clamp(l.x1, innerX, innerX + innerW);
+      const bx0 = clamp(l.x0 - l.spread, innerX, innerX + innerW);
+      const bx1 = clamp(l.x1 + l.spread, innerX, innerX + innerW);
+      out.push(`<polygon points="${f1(x0)},${l.source} ${f1(x1)},${l.source} ${f1(bx1)},${bottom} ${f1(bx0)},${bottom}" fill="url(#rpc-light)" opacity="${f1(l.intensity)}"/>`);
+    });
+  }
+
+  // Optional person for scale (screens are screen_height metres high)
+  if (opts.show_person) {
+    const ppm = G.screenH / opts.screen_height;
+    const personH = 1.75 * ppm;
+    const target = segs.length ? segs.reduce((a, b) => (b.w > a.w ? b : a)) : { x: gx0, w: G.pergolaW };
+    const cx = target.x + target.w / 2;
+    const scale = personH / 400;
+    out.push(`<ellipse cx="${f1(cx)}" cy="${G.ground + 1}" rx="18" ry="3" fill="#000" opacity="0.3"/>`);
+    out.push(`<g transform="translate(${f1(cx)} ${f1(G.ground - personH)}) scale(${f1(scale * 1000) / 1000})" fill="#cfd8dc" opacity="0.55">${PERSON_PATHS}</g>`);
+  }
+
+  out.push(`<line x1="${G.leftBarX - 16}" y1="${G.ground}" x2="${G.rightBarX + G.barW + 16}" y2="${G.ground}" stroke="#353b45" stroke-width="1"/>`);
+
+  return `<svg class="pergola-svg" viewBox="0 0 ${G.W} ${G.H}" xmlns="http://www.w3.org/2000/svg">${out.join('')}</svg>`;
+}
+
+// ---------------------------------------------------------------------------
+// Card
+// ---------------------------------------------------------------------------
+
+const ICONS = {
+  home: 'M3 13h1v7c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-4h4v4c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-7h1c.55 0 1-.45 1-1 0-.28-.11-.53-.29-.71L12 3 3.29 11.29C3.11 11.47 3 11.72 3 12c0 .55.45 1 1 1z',
+  screen: 'M4 3h16v2H4V3zm1 3h14v12H5V6zm-1 14h16v2H4v-2z',
+  bulb: 'M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z',
+  up: 'M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z',
+  down: 'M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z',
+};
+
+const MY_ICON = `
+  <svg viewBox="0 0 24 24" class="somfy-my-icon">
+    <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none" />
+    <text x="12" y="15.5" font-family="'DM Sans', sans-serif" font-weight="800" font-size="10.5" text-anchor="middle" fill="currentColor">my</text>
+  </svg>`;
+
+const QUICK_PCTS = [0, 25, 50, 75, 100];
+const QUICK_LED_PCTS = [0, 50, 100];
+
+const STYLES = `
+  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;800&family=DM+Mono:wght@400;500&display=swap');
+
+  :host {
+    display: block;
+    -webkit-tap-highlight-color: transparent;
+    --bg: #1a1d21;
+    --surface: #22262c;
+    --surface2: #2a2f38;
+    --border: #353b45;
+    --accent: #4fc3f7;
+    --accent2: #ffd54f;
+    --text: #e8eaed;
+    --text-muted: #7a8694;
+    --green: #69f0ae;
+    font-family: 'DM Sans', sans-serif;
+  }
+  .card { background: var(--bg); border-radius: 16px; overflow: hidden; border: 1px solid var(--border); color: var(--text); user-select: none; }
+  .header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }
+  .header-left { display: flex; align-items: center; gap: 10px; }
+  .header-icon { width: 32px; height: 32px; background: linear-gradient(135deg, var(--accent), #0288d1); border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+  .header-icon svg { width: 18px; height: 18px; fill: white; }
+  .card-title { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
+  .card-subtitle { font-size: 11px; color: var(--text-muted); font-family: 'DM Mono', monospace; text-transform: uppercase; letter-spacing: 0.8px; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .pergola-viewport { padding: 12px 12px 4px; display: flex; justify-content: center; }
+  .pergola-svg { width: 100%; max-width: 560px; height: auto; }
+  .controls { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .section-label { font-size: 10px; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px; padding: 0 4px 4px; }
+  .section-label:not(:first-child) { margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .control-row { background: var(--surface); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); }
+  .ctrl-header { display: flex; align-items: center; gap: 10px; }
+  .ctrl-icon { width: 34px; height: 34px; border-radius: 8px; background: var(--surface2); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .ctrl-icon svg { width: 18px; height: 18px; }
+  .ctrl-info { flex: 1; min-width: 0; }
+  .ctrl-label { font-size: 12px; font-weight: 500; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ctrl-pct { font-size: 20px; font-weight: 600; font-family: 'DM Mono', monospace; line-height: 1; }
+  .ctrl-pct small { font-size: 12px; color: var(--text-muted); }
+  .pct-bar-wrap { width: 100%; height: 4px; background: var(--surface2); border-radius: 2px; }
+  .pct-bar { height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--accent), #0288d1); transition: width 0.5s ease; }
+  .ctrl-btns { display: flex; justify-content: space-between; gap: 6px; }
+  button { width: 32px; height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.1s, transform 0.1s; padding: 0; -webkit-tap-highlight-color: transparent; outline: none; font-family: inherit; }
+  button:focus, button:focus-visible { outline: none; box-shadow: none; }
+  button:active { background: var(--accent); border-color: var(--accent); color: #000; transform: scale(0.95); }
+  button:disabled { opacity: 0.35; cursor: default; }
+  .ctrl-btns button { flex: 1; height: 30px; }
+  button svg { width: 14px; height: 14px; fill: currentColor; }
+  button svg.somfy-my-icon { width: 18px; height: 18px; }
+  .led-slider { width: 100%; margin: 2px 0 0; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--surface2); outline: none; cursor: pointer; }
+  .led-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
+  .led-slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; border: none; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
+  .quick-set-row { display: flex; gap: 6px; margin-top: 2px; }
+  .quick-set-row button { flex: 1; width: auto; height: 28px; font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 600; }
+  .error { padding: 16px; color: #ef9a9a; font-size: 13px; }
+`;
 
 class RensonPergolaCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
     this._hass = null;
-    this._config = null;
+    this._cfg = null;
+    this._error = null;
+    this._lastKey = null;
+    this.shadowRoot.addEventListener('click', (e) => this._onClick(e));
+    this.shadowRoot.addEventListener('change', (e) => this._onChange(e));
   }
 
   setConfig(config) {
-    if (!config) throw new Error('Invalid configuration');
-    this._config = {
-      roof_cover: config.roof_cover || 'cover.camargue_roof',
-      screen_left: config.screen_left || 'cover.camargue_screen_left',
-      screen_right: config.screen_right || 'cover.camargue_screen_right',
-      led_left: config.led_left || 'light.camargue_led_left',
-      led_right: config.led_right || 'light.camargue_led_right',
-      led_left_slider: config.led_left_slider || 'number.camargue_led_li_my_position',
-      led_right_slider: config.led_right_slider || 'number.camargue_led_rec_my_position',
-      led_left_button: config.led_left_button || 'button.camargue_led_li_my_position',
-      led_right_button: config.led_right_button || 'button.camargue_led_rec_my_position',
-      name: config.name || 'Renson Camargue',
-      ...config,
-    };
+    this._cfg = normalizeConfig(config); // throws a readable error for HA to display
+    this._error = null;
+    this._lastKey = null;
     this._render();
   }
 
@@ -73,877 +570,267 @@ class RensonPergolaCard extends HTMLElement {
     this._render();
   }
 
-  _callService(domain, service, entityId, extraData = {}) {
-    if (!this._hass) return;
-    this._hass.callService(domain, service, {
-      entity_id: entityId,
-      ...extraData,
-    });
+  getCardSize() {
+    return 8;
   }
 
+  // ---- entity bookkeeping -------------------------------------------------
+
+  _entityIds() {
+    const c = this._cfg;
+    const ids = [];
+    c.roofs.forEach((r) => ids.push(r.entity));
+    ['front', 'left', 'right'].forEach((side) => c.screens[side].forEach((s) => ids.push(s.entity)));
+    c.leds.forEach((l) => {
+      ids.push(l.light);
+      if (l.slider) ids.push(l.slider);
+    });
+    return ids;
+  }
+
+  _stateKey() {
+    if (!this._hass) return 'nohass';
+    return this._entityIds()
+      .map((id) => {
+        const s = this._hass.states?.[id];
+        if (!s) return `${id}:missing`;
+        const a = s.attributes || {};
+        return [id, s.state, a.current_position, a.current_tilt_position, a.brightness, a.min, a.max].join('|');
+      })
+      .join(';');
+  }
+
+  _model() {
+    const c = this._cfg;
+    const st = (id) => this._hass?.states?.[id];
+    const mapScreens = (list) => list.map((s) => ({ ...s, pct: coverPct(st(s.entity)) }));
+    return {
+      roofs: c.roofs.map((r) => ({ ...r, pct: tiltPct(st(r.entity)) })),
+      front: mapScreens(c.screens.front),
+      left: mapScreens(c.screens.left),
+      right: mapScreens(c.screens.right),
+      leds: c.leds.map((l) => {
+        const obj = st(l.light);
+        const on = obj?.state === 'on';
+        const b = obj?.attributes?.brightness;
+        const slider = l.slider ? st(l.slider) : null;
+        return {
+          ...l,
+          on,
+          intensity: on ? (b !== undefined && b !== null ? 0.35 + (0.65 * b) / 255 : 1) : 0,
+          sliderVal: slider ? Math.round(parseFloat(slider.state) || 0) : null,
+          sliderMin: slider?.attributes?.min ?? 0,
+          sliderMax: slider?.attributes?.max ?? 100,
+        };
+      }),
+    };
+  }
+
+  // ---- rendering ----------------------------------------------------------
+
   _render() {
-    if (!this._config) return;
+    if (!this._cfg) return;
+    const key = this._stateKey();
+    if (key === this._lastKey) return; // nothing relevant changed, keep the DOM (and slider drags)
+    this._lastKey = key;
 
-    const hass = this._hass;
-    const cfg = this._config;
-
-    // Gather states
-    const roofObj = hass?.states[cfg.roof_cover];
-    const screenLObj = hass?.states[cfg.screen_left];
-    const screenRObj = hass?.states[cfg.screen_right];
-    const ledLObj = hass?.states[cfg.led_left];
-    const ledRObj = hass?.states[cfg.led_right];
-    const ledLSliderObj = hass?.states[cfg.led_left_slider];
-    const ledRSliderObj = hass?.states[cfg.led_right_slider];
-
-    const roofPct = tiltPct(roofObj);
-    const screenLPct = coverPct(screenLObj);
-    const screenRPct = coverPct(screenRObj);
-    const ledLOn = ledLObj?.state === 'on';
-    const ledROn = ledRObj?.state === 'on';
-
-    // LED slider values (number entity, 0-100)
-    const ledLSliderVal = ledLSliderObj ? Math.round(parseFloat(ledLSliderObj.state) || 0) : 0;
-    const ledRSliderVal = ledRSliderObj ? Math.round(parseFloat(ledRSliderObj.state) || 0) : 0;
-    const ledLMin = ledLSliderObj?.attributes?.min ?? 0;
-    const ledLMax = ledLSliderObj?.attributes?.max ?? 100;
-    const ledRMin = ledRSliderObj?.attributes?.min ?? 0;
-    const ledRMax = ledRSliderObj?.attributes?.max ?? 100;
-
-    const roofSnap = snapPct(roofPct);
-    const screenLSnap = snapPct(screenLPct);
-    const screenRSnap = snapPct(screenRPct);
-
-    // Louvre angle for SVG
-    const louvreAngle = tiltToAngle(roofPct);
-
-    // Reusable Somfy-style "my" button SVG icon
-    const myButtonIcon = `
-      <svg viewBox="0 0 24 24" class="somfy-my-icon">
-        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none" />
-        <text x="12" y="15.5" font-family="'DM Sans', sans-serif" font-weight="800" font-size="10.5" text-anchor="middle" fill="currentColor">my</text>
-      </svg>
-    `;
+    const cfg = this._cfg;
+    const m = this._model();
+    const svg = renderPergolaSVG(m, cfg.options);
 
     this.shadowRoot.innerHTML = `
-      <style>
-        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;800&family=DM+Mono:wght@400;500&display=swap');
-
-        :host {
-          display: block;
-          -webkit-tap-highlight-color: transparent;
-          --bg: #1a1d21;
-          --surface: #22262c;
-          --surface2: #2a2f38;
-          --border: #353b45;
-          --accent: #4fc3f7;
-          --accent2: #ffd54f;
-          --text: #e8eaed;
-          --text-muted: #7a8694;
-          --green: #69f0ae;
-          --red: #ef5350;
-          --louvre-color: #b0bec5;
-          --frame-color: #78909c;
-          --screen-color: #263238;
-          font-family: 'DM Sans', sans-serif;
-        }
-
-        .card {
-          background: var(--bg);
-          border-radius: 16px;
-          overflow: hidden;
-          border: 1px solid var(--border);
-          color: var(--text);
-          user-select: none;
-        }
-
-        .header {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          padding: 16px 20px 12px;
-          border-bottom: 1px solid var(--border);
-        }
-
-        .header-left {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-
-        .header-icon {
-          width: 32px;
-          height: 32px;
-          background: linear-gradient(135deg, var(--accent), #0288d1);
-          border-radius: 8px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-
-        .header-icon svg {
-          width: 18px;
-          height: 18px;
-          fill: white;
-        }
-
-        .card-title {
-          font-size: 15px;
-          font-weight: 600;
-          letter-spacing: 0.2px;
-        }
-
-        .card-subtitle {
-          font-size: 11px;
-          color: var(--text-muted);
-          font-family: 'DM Mono', monospace;
-          text-transform: uppercase;
-          letter-spacing: 0.8px;
-        }
-
-        .status-dot {
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          background: var(--green);
-          box-shadow: 0 0 6px var(--green);
-          animation: pulse 2s infinite;
-        }
-
-        @keyframes pulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.4; }
-        }
-
-        /* SVG Pergola Viewport */
-        .pergola-viewport {
-          padding: 16px 20px 8px;
-          display: flex;
-          justify-content: center;
-        }
-
-        .pergola-svg {
-          width: 100%;
-          max-width: 420px;
-          height: auto;
-        }
-
-        /* Controls grid */
-        .controls {
-          padding: 8px 16px 16px;
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-        }
-
-        .control-row {
-          background: var(--surface);
-          border-radius: 12px;
-          padding: 12px 14px;
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          border: 1px solid var(--border);
-        }
-
-        /* Responsive / Compact row configuration */
-        .control-row.compact {
-          flex-direction: column;
-          align-items: stretch;
-          gap: 8px;
-          padding: 10px 12px;
-        }
-
-        .control-row.compact .ctrl-header {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-        }
-
-        .ctrl-icon {
-          width: 34px;
-          height: 34px;
-          border-radius: 8px;
-          background: var(--surface2);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-        }
-
-        .ctrl-icon svg {
-          width: 18px;
-          height: 18px;
-        }
-
-        .ctrl-info {
-          flex: 1;
-          min-width: 0;
-        }
-
-        .ctrl-label {
-          font-size: 12px;
-          font-weight: 500;
-          color: var(--text-muted);
-          text-transform: uppercase;
-          letter-spacing: 0.6px;
-          margin-bottom: 4px;
-        }
-
-        .ctrl-pct {
-          font-size: 20px;
-          font-weight: 600;
-          font-family: 'DM Mono', monospace;
-          line-height: 1;
-        }
-
-        .pct-bar-wrap {
-          width: 100%;
-          height: 4px;
-          background: var(--surface2);
-          border-radius: 2px;
-          margin-top: 5px;
-        }
-
-        .pct-bar {
-          height: 100%;
-          border-radius: 2px;
-          background: linear-gradient(90deg, var(--accent), #0288d1);
-          transition: width 0.5s ease;
-        }
-
-        .ctrl-btns {
-          display: flex;
-          gap: 6px;
-          flex-shrink: 0;
-        }
-
-        .control-row.compact .ctrl-btns {
-          justify-content: space-between;
-          margin-top: 2px;
-        }
-
-        .control-row.compact .ctrl-btns button {
-          flex: 1;
-          height: 30px;
-        }
-
-        button {
-          width: 32px;
-          height: 32px;
-          border-radius: 8px;
-          border: 1px solid var(--border);
-          background: var(--surface2);
-          color: var(--text);
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          transition: background 0.1s, transform 0.1s;
-          padding: 0;
-          -webkit-tap-highlight-color: transparent;
-          outline: none;
-        }
-
-        button:focus,
-        button:focus-visible {
-          outline: none;
-          box-shadow: none;
-        }
-
-        button:active {
-          background: var(--accent);
-          border-color: var(--accent);
-          color: #000;
-          transform: scale(0.95);
-        }
-
-        /* Range slider for LED brightness */
-        .led-slider {
-          width: 100%;
-          margin: 2px 0 0;
-          -webkit-appearance: none;
-          appearance: none;
-          height: 4px;
-          border-radius: 2px;
-          background: var(--surface2);
-          outline: none;
-          cursor: pointer;
-        }
-
-        .led-slider::-webkit-slider-thumb {
-          -webkit-appearance: none;
-          appearance: none;
-          width: 14px;
-          height: 14px;
-          border-radius: 50%;
-          background: var(--accent2);
-          cursor: pointer;
-          box-shadow: 0 0 4px rgba(255,213,79,0.6);
-        }
-
-        .led-slider::-moz-range-thumb {
-          width: 14px;
-          height: 14px;
-          border-radius: 50%;
-          background: var(--accent2);
-          cursor: pointer;
-          border: none;
-          box-shadow: 0 0 4px rgba(255,213,79,0.6);
-        }
-
-        button svg {
-          width: 14px;
-          height: 14px;
-          fill: currentColor;
-        }
-        
-        button svg.somfy-my-icon {
-          width: 18px;
-          height: 18px;
-        }
-
-        /* Light toggle rows */
-        .light-row {
-          background: var(--surface);
-          border-radius: 12px;
-          padding: 10px 14px;
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          border: 1px solid var(--border);
-          transition: border-color 0.2s;
-        }
-
-        .light-row.on {
-          border-color: var(--accent2);
-        }
-
-        .light-icon {
-          width: 34px;
-          height: 34px;
-          border-radius: 8px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          flex-shrink: 0;
-          transition: background 0.3s;
-        }
-
-        .light-icon.on {
-          background: rgba(255,213,79,0.15);
-        }
-
-        .light-icon.off {
-          background: var(--surface2);
-        }
-
-        .light-icon svg {
-          width: 18px;
-          height: 18px;
-        }
-
-        .light-label {
-          flex: 1;
-          font-size: 12px;
-          font-weight: 500;
-          color: var(--text-muted);
-          text-transform: uppercase;
-          letter-spacing: 0.6px;
-        }
-
-        .light-state {
-          font-size: 12px;
-          font-weight: 600;
-          font-family: 'DM Mono', monospace;
-        }
-
-        .light-state.on { color: var(--accent2); }
-        .light-state.off { color: var(--text-muted); }
-
-        .toggle {
-          width: 44px;
-          height: 24px;
-          border-radius: 12px;
-          border: none;
-          cursor: pointer;
-          position: relative;
-          transition: background 0.3s;
-          flex-shrink: 0;
-        }
-
-        .toggle.on { background: var(--accent2); }
-        .toggle.off { background: var(--surface2); border: 1px solid var(--border); }
-
-        .toggle::after {
-          content: '';
-          position: absolute;
-          width: 18px;
-          height: 18px;
-          border-radius: 50%;
-          background: white;
-          top: 3px;
-          transition: left 0.3s;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.4);
-        }
-
-        .toggle.on::after { left: 23px; }
-        .toggle.off::after { left: 3px; }
-
-        .toggle {
-          -webkit-tap-highlight-color: transparent;
-          outline: none;
-        }
-
-        .toggle:active { transform: scale(0.97); }
-
-        .two-column-grid {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 10px;
-        }
-
-        .section-label {
-          font-size: 10px;
-          font-weight: 600;
-          color: var(--text-muted);
-          text-transform: uppercase;
-          letter-spacing: 1px;
-          padding: 0 4px 4px;
-        }
-
-        /* Quick-set rows: set both screens / both lights at once */
-        .quick-set-row {
-          display: flex;
-          gap: 6px;
-          margin-top: 2px;
-        }
-
-        .quick-set-row button {
-          flex: 1;
-          width: auto;
-          height: 28px;
-          border-radius: 8px;
-          font-family: 'DM Mono', monospace;
-          font-size: 11px;
-          font-weight: 600;
-        }
-      </style>
-
+      <style>${STYLES}</style>
       <div class="card">
         <div class="header">
           <div class="header-left">
-            <div class="header-icon">
-              <svg viewBox="0 0 24 24"><path d="M3 13h1v7c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-4h4v4c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-7h1c.55 0 1-.45 1-1 0-.28-.11-.53-.29-.71L12 3 3.29 11.29C3.11 11.47 3 11.72 3 12c0 .55.45 1 1 1z"/></svg>
-            </div>
+            <div class="header-icon"><svg viewBox="0 0 24 24"><path d="${ICONS.home}"/></svg></div>
             <div>
-              <div class="card-title">${cfg.name}</div>
-              <div class="card-subtitle">Renson Camarque · OverKiz</div>
+              <div class="card-title">${esc(cfg.name)}</div>
+              <div class="card-subtitle">${esc(cfg.subtitle)}</div>
             </div>
           </div>
           <div class="status-dot" title="Connected"></div>
         </div>
-
-        <div class="pergola-viewport">
-          ${this._renderPergolaSVG(roofPct, screenLPct, screenRPct, ledLOn, ledROn)}
-        </div>
-
+        <div class="pergola-viewport">${svg}</div>
         <div class="controls">
-          <div class="section-label">Roof</div>
+          ${this._roofSection(m)}
+          ${this._screenSection(m)}
+          ${this._ledSection(m)}
+        </div>
+      </div>`;
+  }
 
-          <div class="control-row compact">
-            <div class="ctrl-header">
-              <div class="ctrl-icon">
-                <svg viewBox="0 0 24 24" fill="${roofPct > 0 ? 'var(--accent)' : 'var(--text-muted)'}">
-                  <path d="M3 13h1v7c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-4h4v4c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-7h1c.55 0 1-.45 1-1 0-.28-.11-.53-.29-.71L12 3 3.29 11.29C3.11 11.47 3 11.72 3 12c0 .55.45 1 1 1z"/>
-                </svg>
-              </div>
-              <div class="ctrl-info">
-                <div class="ctrl-label">Roof</div>
-                <div class="ctrl-pct" style="color:var(--accent)">${roofPct}<span style="font-size:12px;color:var(--text-muted)">%</span></div>
-              </div>
-            </div>
-            <div class="pct-bar-wrap"><div class="pct-bar" style="width:${roofPct}%"></div></div>
-            <div class="ctrl-btns">
-              <button title="Open (tilt)" id="roof-open">
-                <svg viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-              </button>
-              <button title="Stop (My)" id="roof-stop">
-                ${myButtonIcon}
-              </button>
-              <button title="Close (tilt)" id="roof-close">
-                <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="quick-set-row" data-target="roof">
-            <button title="Roof to 0%" class="quick-btn" data-pct="0">0%</button>
-            <button title="Roof to 25%" class="quick-btn" data-pct="25">25%</button>
-            <button title="Roof to 50%" class="quick-btn" data-pct="50">50%</button>
-            <button title="Roof to 75%" class="quick-btn" data-pct="75">75%</button>
-            <button title="Roof to 100%" class="quick-btn" data-pct="100">100%</button>
-          </div>
-
-          <div class="section-label" style="margin-top:4px">Screens</div>
-
-          <div class="two-column-grid">
-            <div class="control-row compact">
-              <div class="ctrl-header">
-                <div class="ctrl-icon">
-                  <svg viewBox="0 0 24 24" fill="${screenLPct > 0 ? 'var(--accent)' : 'var(--text-muted)'}">
-                    <path d="M20 3H4c-.55 0-1 .45-1 1v1c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM4 21h4l1.5-1.5L8 18H4v-5H2v8c0 .55.45 1 1 1zm16 0c.55 0 1-.45 1-1v-8h-2v5h-4l-1.5 1.5L14 21h6z"/>
-                  </svg>
-                </div>
-                <div class="ctrl-info">
-                  <div class="ctrl-label">Screen Left</div>
-                  <div class="ctrl-pct" style="color:var(--accent)">${screenLPct}<span style="font-size:12px;color:var(--text-muted)">%</span></div>
-                </div>
-              </div>
-              <div class="pct-bar-wrap"><div class="pct-bar" style="width:${screenLPct}%"></div></div>
-              <div class="ctrl-btns">
-                <button title="Close screen" id="scr-l-close">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-                </button>
-                <button title="Stop (My)" id="scr-l-stop">
-                  ${myButtonIcon}
-                </button>
-                <button title="Open screen" id="scr-l-open">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-                </button>
-              </div>
-            </div>
-
-            <div class="control-row compact">
-              <div class="ctrl-header">
-                <div class="ctrl-icon">
-                  <svg viewBox="0 0 24 24" fill="${screenRPct > 0 ? 'var(--accent)' : 'var(--text-muted)'}">
-                    <path d="M20 3H4c-.55 0-1 .45-1 1v1c0 .55.45 1 1 1h16c.55 0 1-.45 1-1V4c0-.55-.45-1-1-1zM4 21h4l1.5-1.5L8 18H4v-5H2v8c0 .55.45 1 1 1zm16 0c.55 0 1-.45 1-1v-8h-2v5h-4l-1.5 1.5L14 21h6z"/>
-                  </svg>
-                </div>
-                <div class="ctrl-info">
-                  <div class="ctrl-label">Screen Right</div>
-                  <div class="ctrl-pct" style="color:var(--accent)">${screenRPct}<span style="font-size:12px;color:var(--text-muted)">%</span></div>
-                </div>
-              </div>
-              <div class="pct-bar-wrap"><div class="pct-bar" style="width:${screenRPct}%"></div></div>
-              <div class="ctrl-btns">
-                <button title="Close screen" id="scr-r-close">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-                </button>
-                <button title="Stop (My)" id="scr-r-stop">
-                  ${myButtonIcon}
-                </button>
-                <button title="Open screen" id="scr-r-open">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="quick-set-row" data-target="screens">
-            <button title="Both screens to 0%" class="quick-btn" data-pct="0">0%</button>
-            <button title="Both screens to 25%" class="quick-btn" data-pct="25">25%</button>
-            <button title="Both screens to 50%" class="quick-btn" data-pct="50">50%</button>
-            <button title="Both screens to 75%" class="quick-btn" data-pct="75">75%</button>
-            <button title="Both screens to 100%" class="quick-btn" data-pct="100">100%</button>
-          </div>
-
-          <div class="section-label" style="margin-top:4px">Lighting</div>
-
-          <div class="two-column-grid">
-            <div class="control-row compact ${ledLOn ? 'led-on' : ''}">
-              <div class="ctrl-header">
-                <div class="ctrl-icon" style="${ledLOn ? 'background:rgba(255,213,79,0.15)' : ''}">
-                  <svg viewBox="0 0 24 24" fill="${ledLOn ? 'var(--accent2)' : 'var(--text-muted)'}">
-                    <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/>
-                  </svg>
-                </div>
-                <div class="ctrl-info">
-                  <div class="ctrl-label">LED Left</div>
-                  <div class="ctrl-pct" style="color:var(--accent2)">${ledLSliderVal}<span style="font-size:12px;color:var(--text-muted)">%</span></div>
-                </div>
-              </div>
-              <input type="range" class="led-slider" id="led-l-slider"
-                min="${ledLMin}" max="${ledLMax}" value="${ledLSliderVal}"
-                style="--pct:${ledLSliderVal}%"
-              />
-              <div class="ctrl-btns">
-                <button title="Turn on" id="led-l-on">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-                </button>
-                <button title="My (press)" id="led-l-my">
-                  ${myButtonIcon}
-                </button>
-                <button title="Turn off" id="led-l-off">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-                </button>
-              </div>
-            </div>
-
-            <div class="control-row compact ${ledROn ? 'led-on' : ''}">
-              <div class="ctrl-header">
-                <div class="ctrl-icon" style="${ledROn ? 'background:rgba(255,213,79,0.15)' : ''}">
-                  <svg viewBox="0 0 24 24" fill="${ledROn ? 'var(--accent2)' : 'var(--text-muted)'}">
-                    <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"/>
-                  </svg>
-                </div>
-                <div class="ctrl-info">
-                  <div class="ctrl-label">LED Right</div>
-                  <div class="ctrl-pct" style="color:var(--accent2)">${ledRSliderVal}<span style="font-size:12px;color:var(--text-muted)">%</span></div>
-                </div>
-              </div>
-              <input type="range" class="led-slider" id="led-r-slider"
-                min="${ledRMin}" max="${ledRMax}" value="${ledRSliderVal}"
-                style="--pct:${ledRSliderVal}%"
-              />
-              <div class="ctrl-btns">
-                <button title="Turn on" id="led-r-on">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-                </button>
-                <button title="My (press)" id="led-r-my">
-                  ${myButtonIcon}
-                </button>
-                <button title="Turn off" id="led-r-off">
-                  <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div class="quick-set-row leds-quick-set" data-target="leds">
-            <button title="Both lights off" class="quick-btn" data-pct="0">0%</button>
-            <button title="Both lights to My position (~50%)" class="quick-btn" data-pct="50">50%</button>
-            <button title="Both lights fully on" class="quick-btn" data-pct="100">100%</button>
+  _pctRow({ icon, color, label, pct, buttons, bar = true }) {
+    return `
+      <div class="control-row">
+        <div class="ctrl-header">
+          <div class="ctrl-icon"><svg viewBox="0 0 24 24" fill="${color}"><path d="${icon}"/></svg></div>
+          <div class="ctrl-info">
+            <div class="ctrl-label">${esc(label)}</div>
+            <div class="ctrl-pct" style="color:var(--accent)">${pct}<small>%</small></div>
           </div>
         </div>
-      </div>
-    `;
-
-    // Wire up buttons
-    this._bindButtons();
+        ${bar ? `<div class="pct-bar-wrap"><div class="pct-bar" style="width:${pct}%"></div></div>` : ''}
+        <div class="ctrl-btns">${buttons}</div>
+      </div>`;
   }
 
-  _renderPergolaSVG(roofPct, screenLPct, screenRPct, ledLOn, ledROn) {
-    const louvreAngle = tiltToAngle(roofPct);
+  _btn(attrs, title, inner) {
+    return `<button title="${esc(title)}" ${attrs}>${inner}</button>`;
+  }
 
-    // Screen drop calculation
-    const screenH = 138; // Increased to match the column heights properly
-    const screenLH = (screenLPct / 100) * screenH;
-    const screenRH = (screenRPct / 100) * screenH;
+  _coverButtons(kind, entity, openTitle, closeTitle) {
+    const a = (act) => `data-act="${act}" data-kind="${kind}" data-entity="${esc(entity)}"`;
+    return (
+      this._btn(a('open'), openTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`) +
+      this._btn(a('stop'), 'Stop (My)', MY_ICON) +
+      this._btn(a('close'), closeTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)
+    );
+  }
 
-    const frameLeftX = 36;
-    const frameRightX = 384;
-    const frameWidth = frameRightX - frameLeftX; // 348px
-    
-    const leftColumnX = 36;
-    const rightColumnX = 372;
-    
-    const leftScreenWidth = 216;
-    const rightScreenWidth = 108;
-    const middleColumnX = 36 + 12 + leftScreenWidth; // X = 264
+  _quickRow(target, pcts) {
+    return `<div class="quick-set-row">${pcts
+      .map((p) => `<button class="quick-btn" data-qs="${target}" data-pct="${p}" title="${p}%">${p}%</button>`)
+      .join('')}</div>`;
+  }
 
-    // Build louvres - centered on roof midpoint x=210
-    // 14 louvres, spacing 22.2px → total span 13*22.2=288.6, start at 210-144.3=65.7
-    let louvres = '';
-    const numLouvres = 14;
-    const louvreSpacing = 22.2;
-    const louvreStartX = 210 - ((numLouvres - 1) * louvreSpacing) / 2; // ~65.7
-    for (let i = 0; i < numLouvres; i++) {
-      const x = louvreStartX + i * louvreSpacing;
-      const cy = 62;
-      const w = 20;
-      const h = 6;
-      louvres += `
-        <rect
-          x="${x - w / 2}" y="${cy - h / 2}"
-          width="${w}" height="${h}"
-          rx="1"
-          fill="#c8d0d8"
-          stroke="#a0aab4"
-          stroke-width="0.5"
-          transform="rotate(${-louvreAngle}, ${x}, ${cy})"
-        />`;
+  _roofSection(m) {
+    if (!m.roofs.length) return '';
+    const rows = m.roofs
+      .map((r) =>
+        this._pctRow({
+          icon: ICONS.home,
+          color: r.pct > 0 ? 'var(--accent)' : 'var(--text-muted)',
+          label: r.name,
+          pct: r.pct,
+          buttons: this._coverButtons('roof', r.entity, 'Open (tilt)', 'Close (tilt)'),
+        }),
+      )
+      .join('');
+    const qs = this._cfg.quick_set.roofs ? this._quickRow('roofs', QUICK_PCTS) : '';
+    return `<div class="section-label">${m.roofs.length > 1 ? 'Roofs' : 'Roof'}</div><div class="grid">${rows}</div>${qs}`;
+  }
+
+  _screenSection(m) {
+    const sides = [
+      ['front', m.front],
+      ['left', m.left],
+      ['right', m.right],
+    ].filter(([, list]) => list.length);
+    if (!sides.length) return '';
+    const mode = this._cfg.quick_set.screens;
+    const groups = sides
+      .map(([side, list]) => {
+        const rows = list
+          .map((s) =>
+            this._pctRow({
+              icon: ICONS.screen,
+              color: s.pct > 0 ? 'var(--accent)' : 'var(--text-muted)',
+              label: s.name,
+              pct: s.pct,
+              buttons: this._coverButtons('screen', s.entity, 'Open', 'Close'),
+            }),
+          )
+          .join('');
+        const perSide = mode === 'per_side' ? this._quickRow(`screens:${side}`, QUICK_PCTS) : '';
+        return `<div class="grid">${rows}</div>${perSide}`;
+      })
+      .join('');
+    const all = mode === 'all' ? this._quickRow('screens:all', QUICK_PCTS) : '';
+    return `<div class="section-label">Screens</div>${groups}${all}`;
+  }
+
+  _ledSection(m) {
+    if (!m.leds.length) return '';
+    const rows = m.leds
+      .map((l, i) => {
+        const a = (act) => `data-act="${act}" data-kind="led" data-entity="${esc(l.light)}"`;
+        const my = l.my_button
+          ? this._btn(`data-act="my" data-kind="led" data-entity="${esc(l.light)}" data-button="${esc(l.my_button)}"`, 'My (preferred position)', MY_ICON)
+          : this._btn('disabled', 'No My button configured', MY_ICON);
+        const slider = l.slider && l.sliderVal !== null
+          ? `<input type="range" class="led-slider" data-slider="${esc(l.slider)}" min="${l.sliderMin}" max="${l.sliderMax}" value="${l.sliderVal}"/>`
+          : '';
+        const pct = l.sliderVal !== null ? l.sliderVal : l.on ? 100 : 0;
+        return `
+          <div class="control-row">
+            <div class="ctrl-header">
+              <div class="ctrl-icon" style="${l.on ? 'background:rgba(255,213,79,0.15)' : ''}"><svg viewBox="0 0 24 24" fill="${l.on ? 'var(--accent2)' : 'var(--text-muted)'}"><path d="${ICONS.bulb}"/></svg></div>
+              <div class="ctrl-info">
+                <div class="ctrl-label">${esc(l.name)}</div>
+                <div class="ctrl-pct" style="color:var(--accent2)">${l.sliderVal !== null ? `${pct}<small>%</small>` : l.on ? 'ON' : 'OFF'}</div>
+              </div>
+            </div>
+            ${slider}
+            <div class="ctrl-btns">
+              ${this._btn(a('on'), 'Turn on', `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`)}
+              ${my}
+              ${this._btn(a('off'), 'Turn off', `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)}
+            </div>
+          </div>`;
+      })
+      .join('');
+    const qs = this._cfg.quick_set.leds ? this._quickRow('leds', QUICK_LED_PCTS) : '';
+    return `<div class="section-label">Lighting</div><div class="grid">${rows}</div>${qs}`;
+  }
+
+  // ---- actions ------------------------------------------------------------
+
+  _callService(domain, service, entityId, extra = {}) {
+    if (!this._hass || !entityId) return;
+    this._hass.callService(domain, service, { entity_id: entityId, ...extra });
+  }
+
+  _onClick(e) {
+    const el = e.target.closest?.('[data-act],[data-qs]');
+    if (!el || el.disabled) return;
+    if (el.dataset.qs) {
+      this._quickSet(el.dataset.qs, parseInt(el.dataset.pct, 10));
+      return;
     }
-
-    // LED panel glow
-    const ledLGlow = ledLOn
-      ? `<rect x="115" y="48" width="65" height="6" rx="3" fill="rgba(255,213,79,0.7)" filter="url(#glow)"/>`
-      : `<rect x="115" y="48" width="65" height="6" rx="3" fill="#263238" opacity="0.6"/>`;
-    const ledRGlow = ledROn
-      ? `<rect x="239.5" y="48" width="65" height="6" rx="3" fill="rgba(255,213,79,0.7)" filter="url(#glow)"/>`
-      : `<rect x="239.5" y="48" width="65" height="6" rx="3" fill="#263238" opacity="0.6"/>`;
-
-    return `
-    <svg class="pergola-svg" viewBox="0 0 420 280" xmlns="http://www.w3.org/2000/svg">
-      <defs>
-        <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="4" result="blur"/>
-          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-        </filter>
-        <filter id="shadow" x="-10%" y="-10%" width="130%" height="160%">
-          <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.4"/>
-        </filter>
-        <linearGradient id="frameGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stop-color="#9db0be"/>
-          <stop offset="100%" stop-color="#6b8091"/>
-        </linearGradient>
-        <clipPath id="louvreClip">
-          <rect x="36" y="46" width="348" height="32"/>
-        </clipPath>
-      </defs>
-
-      <ellipse cx="210" cy="252" rx="178" ry="8" fill="rgba(0,0,0,0.25)"/>
-
-      <rect x="48" y="94" width="${leftScreenWidth}" height="142" fill="#1a2025" rx="0"/>
-      <rect x="${middleColumnX + 12}" y="94" width="${rightScreenWidth}" height="142" fill="#1a2025" rx="0"/>
-
-      <rect x="48" y="94" width="${leftScreenWidth}" height="${screenLH}" fill="#263238" rx="0"/>
-      ${screenLH > 0 ? `<rect x="48" y="${94 + screenLH - 3}" width="${leftScreenWidth}" height="3" fill="#37474f"/>` : ''}
-
-      <rect x="${middleColumnX + 12}" y="94" width="${rightScreenWidth}" height="${screenRH}" fill="#263238" rx="0"/>
-      ${screenRH > 0 ? `<rect x="${middleColumnX + 12}" y="${94 + screenRH - 3}" width="${rightScreenWidth}" height="3" fill="#37474f"/>` : ''}
-
-      <rect x="${leftColumnX}" y="78" width="12" height="168" rx="1" fill="url(#frameGrad)" filter="url(#shadow)"/>
-      <rect x="${rightColumnX}" y="78" width="12" height="168" rx="1" fill="url(#frameGrad)" filter="url(#shadow)"/>
-      <rect x="${middleColumnX}" y="78" width="12" height="168" rx="1" fill="url(#frameGrad)"/>
-
-      <rect x="36" y="38" width="348" height="12" rx="3" fill="url(#frameGrad)" filter="url(#shadow)"/>
-      <rect x="36" y="78" width="348" height="16" rx="2" fill="url(#frameGrad)"/>
-
-      <g clip-path="url(#louvreClip)">
-        ${louvres}
-      </g>
-
-      ${ledLGlow}
-      ${ledRGlow}
-
-      <circle cx="148" cy="44" r="3.5" fill="${ledLOn ? '#ffd54f' : '#263238'}" ${ledLOn ? 'filter="url(#glow)"' : ''}/>
-      <circle cx="272" cy="44" r="3.5" fill="${ledROn ? '#ffd54f' : '#263238'}" ${ledROn ? 'filter="url(#glow)"' : ''}/>
-
-      ${screenLPct > 0 ? `<text x="${48 + (leftScreenWidth / 2)}" y="${94 + screenLH - 8}" text-anchor="middle" fill="rgba(255,255,255,0.5)" font-size="10" font-family="DM Mono, monospace">${screenLPct}%</text>` : ''}
-      ${screenRPct > 0 ? `<text x="${(middleColumnX + 12) + (rightScreenWidth / 2)}" y="${94 + screenRH - 8}" text-anchor="middle" fill="rgba(255,255,255,0.5)" font-size="10" font-family="DM Mono, monospace">${screenRPct}%</text>` : ''}
-
-      <text x="210" y="28" text-anchor="middle" fill="rgba(255,255,255,0.7)" font-size="16" font-weight="500" font-family="DM Mono, monospace">${roofPct}% tilt</text>
-    </svg>`;
-  }
-
-  _bindButtons() {
-    const sr = this.shadowRoot;
-    const cfg = this._config;
-
-    // Roof controls
-    sr.getElementById('roof-open')?.addEventListener('click', () => {
-      this._callService('cover', 'open_cover_tilt', cfg.roof_cover);
-    });
-    sr.getElementById('roof-stop')?.addEventListener('click', () => {
-      this._callService('cover', 'stop_cover_tilt', cfg.roof_cover);
-    });
-    sr.getElementById('roof-close')?.addEventListener('click', () => {
-      this._callService('cover', 'close_cover_tilt', cfg.roof_cover);
-    });
-
-    // Screen Left
-    sr.getElementById('scr-l-open')?.addEventListener('click', () => {
-      this._callService('cover', 'open_cover', cfg.screen_left);
-    });
-    sr.getElementById('scr-l-stop')?.addEventListener('click', () => {
-      this._callService('cover', 'stop_cover', cfg.screen_left);
-    });
-    sr.getElementById('scr-l-close')?.addEventListener('click', () => {
-      this._callService('cover', 'close_cover', cfg.screen_left);
-    });
-
-    // Screen Right
-    sr.getElementById('scr-r-open')?.addEventListener('click', () => {
-      this._callService('cover', 'open_cover', cfg.screen_right);
-    });
-    sr.getElementById('scr-r-stop')?.addEventListener('click', () => {
-      this._callService('cover', 'stop_cover', cfg.screen_right);
-    });
-    sr.getElementById('scr-r-close')?.addEventListener('click', () => {
-      this._callService('cover', 'close_cover', cfg.screen_right);
-    });
-
-    // LEDs – on / my / off buttons
-    sr.getElementById('led-l-on')?.addEventListener('click', () => {
-      this._callService('light', 'turn_on', cfg.led_left);
-    });
-    sr.getElementById('led-l-off')?.addEventListener('click', () => {
-      this._callService('light', 'turn_off', cfg.led_left);
-    });
-    sr.getElementById('led-l-my')?.addEventListener('click', () => {
-      this._callService('button', 'press', cfg.led_left_button);
-    });
-
-    sr.getElementById('led-r-on')?.addEventListener('click', () => {
-      this._callService('light', 'turn_on', cfg.led_right);
-    });
-    sr.getElementById('led-r-off')?.addEventListener('click', () => {
-      this._callService('light', 'turn_off', cfg.led_right);
-    });
-    sr.getElementById('led-r-my')?.addEventListener('click', () => {
-      this._callService('button', 'press', cfg.led_right_button);
-    });
-
-    // LED sliders – set number entity on change
-    sr.getElementById('led-l-slider')?.addEventListener('change', (e) => {
-      this._callService('number', 'set_value', cfg.led_left_slider, { value: parseFloat(e.target.value) });
-    });
-    sr.getElementById('led-r-slider')?.addEventListener('change', (e) => {
-      this._callService('number', 'set_value', cfg.led_right_slider, { value: parseFloat(e.target.value) });
-    });
-
-    // Quick-set rows – set roof / both screens / both lights in one tap
-    sr.querySelectorAll('.quick-set-row[data-target="roof"] .quick-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this._setRoof(parseInt(btn.dataset.pct, 10));
-      });
-    });
-
-    sr.querySelectorAll('.quick-set-row[data-target="screens"] .quick-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this._setBothScreens(parseInt(btn.dataset.pct, 10));
-      });
-    });
-
-    sr.querySelectorAll('.quick-set-row[data-target="leds"] .quick-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this._setBothLeds(parseInt(btn.dataset.pct, 10));
-      });
-    });
-  }
-
-  // Set the roof tilt to a specific position in one tap
-  _setRoof(pct) {
-    const cfg = this._config;
-    this._callService('cover', 'set_cover_tilt_position', cfg.roof_cover, { tilt_position: pct });
-  }
-
-  // Set both screens (left & right) to the same position in one tap
-  _setBothScreens(pct) {
-    const cfg = this._config;
-    this._callService('cover', 'set_cover_position', cfg.screen_left, { position: pct });
-    this._callService('cover', 'set_cover_position', cfg.screen_right, { position: pct });
-  }
-
-  // Set both LEDs (left & right) to the same level in one tap.
-  // Note: on this hardware, continuous brightness via the position slider doesn't
-  // actually change the dimming level - only On, Off, and the "My" preset (~50%) do.
-  _setBothLeds(pct) {
-    const cfg = this._config;
-    if (pct <= 0) {
-      this._callService('light', 'turn_off', cfg.led_left);
-      this._callService('light', 'turn_off', cfg.led_right);
-    } else if (pct >= 100) {
-      this._callService('light', 'turn_on', cfg.led_left);
-      this._callService('light', 'turn_on', cfg.led_right);
-    } else {
-      // ~50% - press the "My" preset button on both LEDs
-      this._callService('button', 'press', cfg.led_left_button);
-      this._callService('button', 'press', cfg.led_right_button);
+    const { act, kind, entity, button } = el.dataset;
+    if (kind === 'roof') {
+      const svc = { open: 'open_cover_tilt', stop: 'stop_cover_tilt', close: 'close_cover_tilt' }[act];
+      this._callService('cover', svc, entity);
+    } else if (kind === 'screen') {
+      const svc = { open: 'open_cover', stop: 'stop_cover', close: 'close_cover' }[act];
+      this._callService('cover', svc, entity);
+    } else if (kind === 'led') {
+      if (act === 'on') this._callService('light', 'turn_on', entity);
+      if (act === 'off') this._callService('light', 'turn_off', entity);
+      if (act === 'my') this._callService('button', 'press', button);
     }
   }
+
+  _onChange(e) {
+    const el = e.target;
+    if (el?.dataset?.slider) {
+      this._callService('number', 'set_value', el.dataset.slider, { value: parseFloat(el.value) });
+    }
+  }
+
+  _quickSet(target, pct) {
+    const c = this._cfg;
+    if (target === 'roofs') {
+      c.roofs.forEach((r) => this._callService('cover', 'set_cover_tilt_position', r.entity, { tilt_position: pct }));
+    } else if (target.startsWith('screens:')) {
+      const which = target.split(':')[1];
+      const sides = which === 'all' ? ['front', 'left', 'right'] : [which];
+      sides.forEach((side) =>
+        c.screens[side].forEach((s) => this._callService('cover', 'set_cover_position', s.entity, { position: pct })),
+      );
+    } else if (target === 'leds') {
+      // The LED position slider does not dim on this hardware: only off, the
+      // "My" preset (about 50%) and on are reliable.
+      c.leds.forEach((l) => {
+        if (pct <= 0) this._callService('light', 'turn_off', l.light);
+        else if (pct >= 100) this._callService('light', 'turn_on', l.light);
+        else if (l.my_button) this._callService('button', 'press', l.my_button);
+      });
+    }
+  }
+
+  // ---- HA hooks -----------------------------------------------------------
 
   static getConfigElement() {
     return document.createElement('renson-pergola-card-editor');
@@ -952,35 +839,232 @@ class RensonPergolaCard extends HTMLElement {
   static getStubConfig() {
     return {
       name: 'Pergola',
-      roof_cover: 'cover.pergola_roof',
-      screen_left: 'cover.pergola_screen_left',
-      screen_right: 'cover.pergola_screen_right',
-      led_left: 'light.pergola_led_left',
-      led_right: 'light.pergola_led_right',
-      led_left_slider: 'number.camargue_led_li_my_position',
-      led_right_slider: 'number.camargue_led_rec_my_position',
-      led_left_button: 'button.camargue_led_li_my_position',
-      led_right_button: 'button.camargue_led_rec_my_position',
+      roofs: [{ entity: 'cover.pergola_roof', orientation: 'vertical' }],
+      screens: {
+        front: [
+          { entity: 'cover.pergola_screen_left', width: 60 },
+          { entity: 'cover.pergola_screen_right', width: 30 },
+        ],
+      },
+      leds: [
+        { light: 'light.pergola_led_left', roof: 1, position: 60 },
+        { light: 'light.pergola_led_right', roof: 1, position: 30 },
+      ],
     };
   }
+}
 
-  getCardSize() { return 6; }
+// ---------------------------------------------------------------------------
+// Visual editor
+// ---------------------------------------------------------------------------
+
+function getPath(obj, path) {
+  return path.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
+}
+
+function setPath(obj, path, value) {
+  const keys = path.split('.');
+  let o = obj;
+  keys.slice(0, -1).forEach((k, i) => {
+    if (o[k] === undefined || o[k] === null) o[k] = /^\d+$/.test(keys[i + 1]) ? [] : {};
+    o = o[k];
+  });
+  const last = keys[keys.length - 1];
+  if (value === '' || value === undefined || value === null || Number.isNaN(value)) delete o[last];
+  else o[last] = value;
+}
+
+class RensonPergolaCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = {};
+    this._hass = null;
+    this.shadowRoot.addEventListener('change', (e) => this._onInput(e));
+    this.shadowRoot.addEventListener('click', (e) => this._onClick(e));
+  }
+
+  setConfig(config) {
+    let plain;
+    try {
+      const n = normalizeConfig(config);
+      plain = n.legacy ? toPlainConfig(n) : JSON.parse(JSON.stringify(config));
+    } catch (err) {
+      plain = JSON.parse(JSON.stringify(config || {}));
+    }
+    this._config = plain;
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this.shadowRoot.querySelectorAll('ha-entity-picker').forEach((p) => {
+      p.hass = hass;
+    });
+  }
+
+  _emit() {
+    this.dispatchEvent(
+      new CustomEvent('config-changed', { detail: { config: this._config }, bubbles: true, composed: true }),
+    );
+  }
+
+  _text(label, path, type = 'text', extra = '') {
+    const v = getPath(this._config, path);
+    return `<label class="f"><span>${esc(label)}</span><input data-path="${path}" data-type="${type}" type="${type}" value="${esc(v ?? '')}" ${extra}/></label>`;
+  }
+
+  _check(label, path, def = false) {
+    const v = getPath(this._config, path);
+    const checked = v === undefined ? def : v !== false;
+    return `<label class="f row"><input data-path="${path}" data-type="bool" type="checkbox" ${checked ? 'checked' : ''}/><span>${esc(label)}</span></label>`;
+  }
+
+  _select(label, path, options, def) {
+    const v = getPath(this._config, path) ?? def;
+    const opts = options
+      .map(([val, text]) => `<option value="${esc(val)}" ${String(v) === String(val) ? 'selected' : ''}>${esc(text)}</option>`)
+      .join('');
+    return `<label class="f"><span>${esc(label)}</span><select data-path="${path}" data-type="select">${opts}</select></label>`;
+  }
+
+  _picker(label, path, domain) {
+    return `<div class="f"><span>${esc(label)}</span><ha-entity-picker data-path="${path}" data-domain="${domain}"></ha-entity-picker></div>`;
+  }
+
+  _group(title, listPath, max, itemHtml, addLabel) {
+    const list = getPath(this._config, listPath) || [];
+    const items = list
+      .map(
+        (_, i) => `
+        <div class="item">
+          <div class="item-head"><b>${esc(title)} ${i + 1}</b><button data-remove="${listPath}" data-idx="${i}">Remove</button></div>
+          ${itemHtml(`${listPath}.${i}`, i)}
+        </div>`,
+      )
+      .join('');
+    const add = list.length < max ? `<button class="add" data-add="${listPath}">+ ${esc(addLabel)}</button>` : '';
+    return `<h3>${esc(title)}s <small>(max ${max})</small></h3>${items}${add}`;
+  }
+
+  _render() {
+    const c = this._config;
+    const roofCount = (c.roofs || []).length || 1;
+    const roofOptions = Array.from({ length: roofCount }, (_, i) => [i + 1, `Roof ${i + 1}`]);
+    this.shadowRoot.innerHTML = `
+      <style>
+        :host { display: block; }
+        h3 { margin: 16px 0 6px; font-size: 14px; }
+        h3 small { font-weight: 400; opacity: 0.6; }
+        .f { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; font-size: 13px; }
+        .f.row { flex-direction: row; align-items: center; gap: 8px; }
+        .f input[type=text], .f input[type=number], .f select { padding: 8px; border-radius: 6px; border: 1px solid var(--divider-color, #888); background: var(--card-background-color, #fff); color: var(--primary-text-color, #000); }
+        .item { border: 1px solid var(--divider-color, #888); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+        .item-head { display: flex; justify-content: space-between; align-items: center; }
+        button { cursor: pointer; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--divider-color, #888); background: transparent; color: var(--primary-text-color, #000); }
+        button.add { margin-top: 4px; }
+      </style>
+      ${this._text('Name', 'name')}
+      ${this._group('Roof', 'roofs', LIMITS.roofs, (p) => `
+        ${this._picker('Roof cover', `${p}.entity`, 'cover')}
+        ${this._select('Panel direction', `${p}.orientation`, [['vertical', 'Vertical'], ['horizontal', 'Horizontal']], 'vertical')}
+        ${this._text('Width (%)', `${p}.width`, 'number', 'min="1" max="100"')}
+      `, 'Add roof')}
+      ${this._group('Front screen', 'screens.front', LIMITS.front, (p) => `
+        ${this._picker('Screen cover', `${p}.entity`, 'cover')}
+        ${this._text('Width (%)', `${p}.width`, 'number', 'min="1" max="100"')}
+      `, 'Add front screen')}
+      ${this._group('Left screen', 'screens.left', LIMITS.left, (p) => this._picker('Screen cover', `${p}.entity`, 'cover'), 'Add left screen')}
+      ${this._group('Right screen', 'screens.right', LIMITS.right, (p) => this._picker('Screen cover', `${p}.entity`, 'cover'), 'Add right screen')}
+      ${this._group('LED', 'leds', LIMITS.leds, (p) => `
+        ${this._picker('Light', `${p}.light`, 'light')}
+        ${this._select('On roof', `${p}.roof`, roofOptions, 1)}
+        ${this._text('Position on roof (0-100)', `${p}.position`, 'number', 'min="0" max="100"')}
+        ${this._picker('My button (optional)', `${p}.my_button`, 'button')}
+        ${this._picker('Position slider (optional)', `${p}.slider`, 'number')}
+      `, 'Add LED')}
+      <h3>Quick-set rows</h3>
+      ${this._check('Roofs', 'quick_set.roofs', true)}
+      ${this._select('Screens', 'quick_set.screens', [['all', 'One row for all screens'], ['per_side', 'One row per side'], ['false', 'Off']], 'all')}
+      ${this._check('LEDs', 'quick_set.leds', true)}
+      <h3>Display</h3>
+      ${this._check('Show a person for scale', 'show_person', false)}
+      ${this._text('Screen height (m)', 'screen_height', 'number', 'min="1" max="6" step="0.1"')}
+    `;
+
+    this.shadowRoot.querySelectorAll('ha-entity-picker').forEach((p) => {
+      p.hass = this._hass;
+      p.value = getPath(this._config, p.dataset.path) || '';
+      p.includeDomains = [p.dataset.domain];
+      p.allowCustomEntity = true;
+      p.addEventListener('value-changed', (e) => {
+        e.stopPropagation();
+        this._update(p.dataset.path, e.detail.value || '');
+      });
+    });
+  }
+
+  _update(path, value) {
+    setPath(this._config, path, value);
+    this._emit();
+  }
+
+  _onInput(e) {
+    const el = e.target;
+    const path = el?.dataset?.path;
+    if (!path || el.tagName === 'HA-ENTITY-PICKER') return;
+    const type = el.dataset.type;
+    let value;
+    if (type === 'bool') value = el.checked;
+    else if (type === 'number') value = el.value === '' ? '' : Number(el.value);
+    else if (type === 'select') {
+      value = el.value;
+      if (path === 'quick_set.screens' && value === 'false') value = false;
+      if (/\.roof$/.test(path)) value = Number(value);
+    } else value = el.value;
+    // keep defaults out of the saved config
+    if (path === 'quick_set.roofs' || path === 'quick_set.leds') value = value === true ? true : false;
+    this._update(path, value);
+    if (path === 'quick_set.screens' && value === false) setPath(this._config, path, false);
+  }
+
+  _onClick(e) {
+    const btn = e.target.closest?.('button');
+    if (!btn) return;
+    if (btn.dataset.add) {
+      const listPath = btn.dataset.add;
+      let list = getPath(this._config, listPath);
+      if (!Array.isArray(list)) {
+        setPath(this._config, listPath, []);
+        list = getPath(this._config, listPath);
+      }
+      list.push({});
+      this._emit();
+      this._render();
+    } else if (btn.dataset.remove) {
+      const list = getPath(this._config, btn.dataset.remove);
+      list.splice(parseInt(btn.dataset.idx, 10), 1);
+      this._emit();
+      this._render();
+    }
+  }
 }
 
 customElements.define('renson-pergola-card', RensonPergolaCard);
+customElements.define('renson-pergola-card-editor', RensonPergolaCardEditor);
 
-// Register with Home Assistant custom cards registry
+// Register with the Home Assistant custom cards registry
 window.customCards = window.customCards || [];
 window.customCards.push({
   type: 'renson-pergola-card',
   name: 'Renson Pergola Card',
-  description: 'Control card for the Renson Camarque pergola via OverKiz.',
+  description: 'Configurable control card for Renson pergolas via OverKiz: roofs, screens and LEDs.',
   preview: true,
-  documentationURL: 'https://github.com/AndriesMuylaert/Outdoor-living',
+  documentationURL: 'https://github.com/AndriesMuylaert/outdoor-living',
 });
 
 console.info(
   `%c RENSON-PERGOLA-CARD %c v${CARD_VERSION} `,
   'background:#4fc3f7;color:#000;font-weight:bold;padding:2px 6px;border-radius:4px 0 0 4px',
-  'background:#1a1d21;color:#4fc3f7;font-weight:bold;padding:2px 6px;border-radius:0 4px 4px 0'
+  'background:#1a1d21;color:#4fc3f7;font-weight:bold;padding:2px 6px;border-radius:0 4px 4px 0',
 );
