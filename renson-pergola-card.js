@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.1.0
+ * Version: 3.2.0
  */
 
-const CARD_VERSION = '3.1.0';
+const CARD_VERSION = '3.2.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -68,6 +68,7 @@ function tiltPct(stateObj) {
 //   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
 //   show_person, screen_height (metres)
 //   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
+//   slats_color: colour of the roof slats (default RAL 9002); screen_color: screen fabric (default SC3030, anthracite)
 //   show_nature (default true), transparent_background (default true)
 //
 // The previous flat keys (roof_cover, screen_left, ...) are translated
@@ -147,12 +148,19 @@ const RAL_COLORS = {
   9006: ['#A5A5A5', 'White aluminium'],
   9007: ['#8F8F8F', 'Grey aluminium'],
   9008: ['#2F3437', 'Structure anthracite grey'], // Renson structure coating, close to 7016
+  9002: ['#E7EBDA', 'Grey white'],
+  9003: ['#F4F4F4', 'Signal white'],
   9010: ['#F1EDE1', 'Pure white'],
   9016: ['#F1F0EA', 'Traffic white'],
   9017: ['#29292A', 'Traffic black'],
 };
 
-const DEFAULT_COLOR = 'RAL 9008';
+const DEFAULT_COLOR = 'RAL 9008'; // frame and posts
+const DEFAULT_SLATS = 'RAL 9002'; // roof slats
+const DEFAULT_SCREEN = 'SC3030'; // screen fabric
+
+// Screen fabrics (not RAL colours).
+const FABRIC_COLORS = { SC3030: ['#3A3E42', 'Sergé SC3030 anthracite'] };
 
 // "RAL 7016", "ral7016", "7016", 7016 or "#293133" -> "#293133"; empty -> null
 function parseColor(v) {
@@ -168,6 +176,14 @@ function parseColor(v) {
   throw new Error(`color: unknown colour "${t}" - use a RAL code from the README (e.g. RAL 7016) or a #hex value`);
 }
 
+// Screen fabric: "SC3030", "Sergé SC 3030", a RAL code or a #hex value
+function parseScreenColor(v) {
+  if (v === undefined || v === null || v === '') v = DEFAULT_SCREEN;
+  const m = String(v).match(/sc\s*-?\s*(\d{4})/i);
+  if (m && FABRIC_COLORS[`SC${m[1]}`]) return FABRIC_COLORS[`SC${m[1]}`][0].toLowerCase();
+  return parseColor(v);
+}
+
 function normalizeOptions(raw) {
   const height = num(raw.screen_height, 3);
   return {
@@ -177,6 +193,8 @@ function normalizeOptions(raw) {
     show_nature: raw.show_nature !== false,
     transparent_background: raw.transparent_background !== false,
     color: parseColor(raw.color === undefined ? DEFAULT_COLOR : raw.color),
+    slats_color: parseColor(raw.slats_color === undefined ? DEFAULT_SLATS : raw.slats_color),
+    screen_color: parseScreenColor(raw.screen_color),
   };
 }
 
@@ -283,6 +301,8 @@ function normalizeLegacy(raw) {
     show_nature: raw.show_nature,
     transparent_background: raw.transparent_background,
     color: raw.color,
+    slats_color: raw.slats_color,
+    screen_color: raw.screen_color,
   };
   const cfg = normalizeNew(migrated);
   cfg.legacy = true;
@@ -317,6 +337,8 @@ function toPlainConfig(cfg) {
   if (cfg.options.show_nature === false) out.show_nature = false;
   if (cfg.options.transparent_background === false) out.transparent_background = false;
   if (cfg.options.color !== parseColor(DEFAULT_COLOR)) out.color = cfg.options.color || '';
+  if (cfg.options.slats_color !== parseColor(DEFAULT_SLATS)) out.slats_color = cfg.options.slats_color || '';
+  if (cfg.options.screen_color !== parseScreenColor(DEFAULT_SCREEN)) out.screen_color = cfg.options.screen_color || '';
   return out;
 }
 
@@ -353,6 +375,7 @@ const BASE_COLORS = {
   text: 'rgba(255,255,255,0.55)',
   textMuted: '#7a8694',
   postStroke: 'none',
+  panelOpacity: 0.55,
 };
 let COLORS = BASE_COLORS;
 
@@ -367,17 +390,33 @@ const luminance = (hex) => {
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 };
 // Colours of frame and slats follow the configured pergola colour.
-function paletteFor(color) {
-  if (!color) return BASE_COLORS;
-  const dark = luminance(color) < 0.3;
-  return {
-    ...BASE_COLORS,
-    post: color,
-    postStroke: mixHex(color, dark ? '#ffffff' : '#000000', dark ? 0.3 : 0.25),
-    roofBody: mixHex(color, '#000000', dark ? 0.1 : 0.45),
-    roofStroke: mixHex(color, dark ? '#ffffff' : '#000000', dark ? 0.35 : 0.25),
-    panel: dark ? mixHex(color, '#ffffff', 0.45) : color,
-  };
+function paletteFor(opts) {
+  const color = opts.color;
+  const slats = opts.slats_color;
+  const screen = opts.screen_color;
+  const out = { ...BASE_COLORS };
+  if (color) {
+    const dark = luminance(color) < 0.3;
+    Object.assign(out, {
+      post: color,
+      postStroke: mixHex(color, dark ? '#ffffff' : '#000000', dark ? 0.3 : 0.25),
+      roofBody: mixHex(color, '#000000', dark ? 0.1 : 0.45),
+      roofStroke: mixHex(color, dark ? '#ffffff' : '#000000', dark ? 0.35 : 0.25),
+    });
+  }
+  if (slats) {
+    out.panel = luminance(slats) < 0.3 ? mixHex(slats, '#ffffff', 0.35) : slats;
+    out.panelOpacity = 0.95;
+  }
+  if (screen) {
+    const light = luminance(screen) > 0.55;
+    Object.assign(out, {
+      drop: screen,
+      dropEdge: mixHex(screen, light ? '#000000' : '#ffffff', 0.22),
+      text: light ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.6)',
+    });
+  }
+  return out;
 }
 
 const f1 = (n) => Math.round(n * 10) / 10;
@@ -476,7 +515,7 @@ function renderRoofs(m, lights, marks) {
     }
 
     const panelWidth = roof.orientation === 'vertical' ? 5 : 20;
-    out.push(`<path d="${panelSegs.join('')}" fill="none" stroke="${COLORS.panel}" stroke-width="${panelWidth}" opacity="0.55"/>`);
+    out.push(`<path d="${panelSegs.join('')}" fill="none" stroke="${COLORS.panel}" stroke-width="${panelWidth}" opacity="${COLORS.panelOpacity}"/>`);
     ledSegs.forEach(({ led, d }) => {
       out.push(`<path d="${d}" fill="none" stroke="${led.on ? COLORS.ledOn : COLORS.ledOff}" stroke-width="2"/>`);
     });
@@ -600,7 +639,7 @@ function renderNatureFront() {
 const sideName = (name) => clip(name, 14);
 
 function renderPergolaSVG(m, opts) {
-  COLORS = paletteFor(opts.color);
+  COLORS = paletteFor(opts);
   const gx0 = G.pergolaX;
   const gx1 = G.pergolaX + G.pergolaW;
   const innerX = gx0 + G.postW;
@@ -1108,9 +1147,15 @@ function setPath(obj, path, value) {
   else o[last] = value;
 }
 
+function screenOptions(current) {
+  const opts = [...Object.entries(FABRIC_COLORS).map(([code, [, name]]) => [code, `${name}${code === DEFAULT_SCREEN ? ' (default)' : ''}`]), ...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}`])];
+  if (current && !opts.some(([v]) => v === String(current))) opts.push([String(current), String(current)]);
+  return opts;
+}
+
 // Options of the colour picker; a colour set in YAML that is not in the list stays selectable.
-function colorOptions(current) {
-  const opts = [...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}${`RAL ${code}` === DEFAULT_COLOR ? ' (default)' : ''}`])];
+function colorOptions(current, def) {
+  const opts = [...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}${`RAL ${code}` === def ? ' (default)' : ''}`])];
   if (current && !opts.some(([v]) => v === String(current))) opts.push([String(current), String(current)]);
   return opts;
 }
@@ -1242,7 +1287,9 @@ class RensonPergolaCardEditor extends HTMLElement {
       ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
       ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', [['all', 'One row for all LEDs'], ['each', 'One row for each LED']])}
       <h3>Display</h3>
-      ${this._select('Pergola colour (RAL)', 'color', colorOptions(c.color), DEFAULT_COLOR)}
+      ${this._select('Frame and posts colour (RAL)', 'color', colorOptions(c.color, DEFAULT_COLOR), DEFAULT_COLOR)}
+      ${this._select('Roof slats colour (RAL)', 'slats_color', colorOptions(c.slats_color, DEFAULT_SLATS), DEFAULT_SLATS)}
+      ${this._select('Screen fabric', 'screen_color', screenOptions(c.screen_color), DEFAULT_SCREEN)}
       ${this._check('Show nature (trees, shrubs, flowers)', 'show_nature', true)}
       ${this._check('Transparent background (follows the Home Assistant theme)', 'transparent_background', true)}
       ${this._check('Show silhouette of a person', 'show_person', false)}
@@ -1285,8 +1332,9 @@ class RensonPergolaCardEditor extends HTMLElement {
       value = el.value;
       if (/\.roof$/.test(path)) value = Number(value);
     } else value = el.value;
-    if (path === 'color' && value === DEFAULT_COLOR) {
-      delete this._config.color;
+    const defaults = { color: DEFAULT_COLOR, slats_color: DEFAULT_SLATS, screen_color: DEFAULT_SCREEN };
+    if (defaults[path] !== undefined && value === defaults[path]) {
+      delete this._config[path];
       this._emit();
       return;
     }
