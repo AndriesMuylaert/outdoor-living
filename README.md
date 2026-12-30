@@ -25,23 +25,31 @@ A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the
 
 ## Preview
 
-Drawings below are produced by the card's own renderer (the pergola drawing only; the controls sit underneath it).
+The drawings below are produced by the card's own renderer. They show the pergola drawing only; the controls sit underneath it in the card. Colours, labels and states follow your configuration and the live entity states.
 
-**Your current Camargue** (1 roof, front screens 60 / 30, 2 LEDs, v1 configuration):
+**A. Compact** (1 vertical roof at 70%, 1 front screen at 35%, 1 LED; example A below):
+
+![Compact pergola](./docs/pergola-compact.png)
+
+**B. A Camargue** (1 vertical roof tilted at 45%, front screens 60 / 30 %, 2 LEDs; example B below, same as the v1 layout):
 
 ![Camargue pergola](./docs/pergola-current.png)
 
-**Large setup in anthracite** (`color: RAL 7016`, 2 horizontal roofs, 2 front + 2 side screens):
+**C. Large setup in anthracite** (`color: RAL 7016`, 2 horizontal roofs, 2 front screens, 2 side screens, 3 LEDs, two of them on the lower row and one on the upper row of the roofs):
 
 ![Large pergola](./docs/pergola-large.png)
 
-**Vertical roof with a person for scale** (`show_person: true`):
+**Two vertical roofs with a person for scale** (`show_person: true`, 3 LEDs, one off):
 
 ![Pergola with person](./docs/pergola-person.png)
 
-**White pergola** (`color: RAL 9016`, 2 roofs, one fully open and one at 55%):
+**White pergola** (`color: RAL 9016`, 2 roofs, one fully open and one at 55%, `show_person: false`):
 
 ![White pergola](./docs/pergola-white.png)
+
+**Without nature** (`show_nature: false`):
+
+![Pergola without nature](./docs/pergola-no-nature.png)
 
 ## Installation
 
@@ -198,7 +206,7 @@ leds:
     slider: number.camargue_led_rec_my_position
 ```
 
-**C. Large setup:** see the configuration at the top of this section (2 horizontal roofs, 2 front and 2 side screens, 3 LEDs).
+**C. Large setup:** see the configuration at the top of this section (2 horizontal roofs, 2 front and 2 side screens). Add two more LEDs on roof 2 (`roof: 2`, `position: 20` and `80`) and `color: RAL 7016` to get the picture in the preview.
 
 ## Controls reference
 
