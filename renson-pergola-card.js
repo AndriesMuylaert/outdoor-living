@@ -67,7 +67,7 @@ function tiltPct(stateObj) {
 //   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
 //   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
 //   show_person, screen_height (metres)
-//   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats
+//   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
 //   show_nature (default true), transparent_background (default true)
 //
 // The previous flat keys (roof_cover, screen_left, ...) are translated
@@ -146,10 +146,13 @@ const RAL_COLORS = {
   9005: ['#0A0A0D', 'Jet black'],
   9006: ['#A5A5A5', 'White aluminium'],
   9007: ['#8F8F8F', 'Grey aluminium'],
+  9008: ['#2F3437', 'Structure anthracite grey'], // Renson structure coating, close to 7016
   9010: ['#F1EDE1', 'Pure white'],
   9016: ['#F1F0EA', 'Traffic white'],
   9017: ['#29292A', 'Traffic black'],
 };
+
+const DEFAULT_COLOR = 'RAL 9008';
 
 // "RAL 7016", "ral7016", "7016", 7016 or "#293133" -> "#293133"; empty -> null
 function parseColor(v) {
@@ -173,7 +176,7 @@ function normalizeOptions(raw) {
     light_effect: raw.light_effect !== false,
     show_nature: raw.show_nature !== false,
     transparent_background: raw.transparent_background !== false,
-    color: parseColor(raw.color),
+    color: parseColor(raw.color === undefined ? DEFAULT_COLOR : raw.color),
   };
 }
 
@@ -313,7 +316,7 @@ function toPlainConfig(cfg) {
   if (cfg.options.screen_height !== 3) out.screen_height = cfg.options.screen_height;
   if (cfg.options.show_nature === false) out.show_nature = false;
   if (cfg.options.transparent_background === false) out.transparent_background = false;
-  if (cfg.options.color) out.color = cfg.options.color;
+  if (cfg.options.color !== parseColor(DEFAULT_COLOR)) out.color = cfg.options.color || '';
   return out;
 }
 
@@ -1107,7 +1110,7 @@ function setPath(obj, path, value) {
 
 // Options of the colour picker; a colour set in YAML that is not in the list stays selectable.
 function colorOptions(current) {
-  const opts = [['', 'Default (neutral)'], ...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}`])];
+  const opts = [...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}${`RAL ${code}` === DEFAULT_COLOR ? ' (default)' : ''}`])];
   if (current && !opts.some(([v]) => v === String(current))) opts.push([String(current), String(current)]);
   return opts;
 }
@@ -1239,7 +1242,7 @@ class RensonPergolaCardEditor extends HTMLElement {
       ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
       ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', [['all', 'One row for all LEDs'], ['each', 'One row for each LED']])}
       <h3>Display</h3>
-      ${this._select('Pergola colour (RAL)', 'color', colorOptions(c.color), '')}
+      ${this._select('Pergola colour (RAL)', 'color', colorOptions(c.color), DEFAULT_COLOR)}
       ${this._check('Show nature (trees, shrubs, flowers)', 'show_nature', true)}
       ${this._check('Transparent background (follows the Home Assistant theme)', 'transparent_background', true)}
       ${this._check('Show silhouette of a person', 'show_person', false)}
@@ -1282,7 +1285,7 @@ class RensonPergolaCardEditor extends HTMLElement {
       value = el.value;
       if (/\.roof$/.test(path)) value = Number(value);
     } else value = el.value;
-    if (path === 'color' && value === '') {
+    if (path === 'color' && value === DEFAULT_COLOR) {
       delete this._config.color;
       this._emit();
       return;

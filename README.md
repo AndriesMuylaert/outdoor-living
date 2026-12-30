@@ -94,7 +94,7 @@ quick_set:                     # each: all (default) | each | false
   leds: all                    # one row for all LEDs, one row for each LED, or none
 show_person: false             # optional, silhouette for scale
 screen_height: 3               # metres, only used to scale the person
-color: RAL 7016                # optional, colour of frame and slats (RAL code or #hex)
+color: RAL 9008                # optional, colour of frame and slats (RAL code or #hex), default RAL 9008
 show_nature: true              # trees, shrubs, flowers (default true)
 transparent_background: true   # follow the Home Assistant theme (default true)
 ```
@@ -110,7 +110,7 @@ transparent_background: true   # follow the Home Assistant theme (default true)
 | `leds[]` | `light` (required), `name`, `roof`, `position`, `my_button`, `slider`. |
 | `quick_set` | `roofs`, `screens`, `leds`. Each is `all` (one row for all), `each` (one row for each roof / screen / LED) or `false` (no quick-set). `screens` also accepts `grouped`: one row for the front screens together and one row for each side screen. Roofs and screens get 0 / 25 / 50 / 75 / 100 %, LEDs get 0 / 50 / 100 %. The old values `true` and `per_side` still work (`all` and `each`). |
 | `show_person`, `screen_height` | Optional person silhouette (1.75 m) drawn to the scale of the screens. |
-| `color` | Colour of the posts, roof frame and slats: a RAL code (`RAL 7016`, `ral7016` or `7016`) from the table below, or any `#rrggbb` / `#rgb` value. Default is a neutral blue-grey. |
+| `color` | Colour of the posts, roof frame and slats: a RAL code (`RAL 7016`, `ral7016` or `7016`) from the table below, or any `#rrggbb` / `#rgb` value. Default is `RAL 9008` (structure anthracite grey). |
 | `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
 | `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 
@@ -118,7 +118,7 @@ The card shows a clear error when a limit is exceeded (for example 3 roofs or 4 
 
 ### RAL colours
 
-The RAL values are digital approximations. Use a `#hex` value for an exact match with your own pergola.
+The RAL values are digital approximations (RAL 9008 is a Renson structure coating that is not in RAL Classic; it is drawn close to RAL 7016). Use a `#hex` value for an exact match with your own pergola.
 
 | RAL | Name | RAL | Name |
 |---|---|---|---|
@@ -132,6 +132,7 @@ The RAL values are digital approximations. Use a `#hex` value for an exact match
 | 7011 | Iron grey | 9005 | Jet black |
 | 7012 | Basalt grey | 9006 | White aluminium |
 | 7015 | Slate grey | 9007 | Grey aluminium |
+| | | 9008 | Structure anthracite grey (default) |
 | 7016 | Anthracite grey | 9010 | Pure white |
 | 7021 | Black grey | 9016 | Traffic white |
 | 7022 | Umbra grey | 9017 | Traffic black |
