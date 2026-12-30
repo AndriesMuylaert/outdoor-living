@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.3.1
+ * Version: 3.4.0
  */
 
-const CARD_VERSION = '3.3.1';
+const CARD_VERSION = '3.4.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -405,9 +405,9 @@ const G = {
   screenTop: 74, // screens hang straight from the roof / ceiling
   screenH: 200, // = screen height (3 m by default); a small gap stays above the floor
   ground: 284,
-  barW: 12,
-  leftBarX: 96,
-  rightBarX: 572,
+  barW: 48,
+  leftBarX: 78,
+  rightBarX: 554,
 };
 
 const BASE_COLORS = {
@@ -577,6 +577,8 @@ function renderScreenTrack(x, w, pct, withLabel) {
   const h = G.screenH;
   const fill = (h * clamp(pct, 0, 100)) / 100;
   const out = [`<rect x="${f1(x)}" y="${top}" width="${f1(w)}" height="${h}" fill="none" stroke="${COLORS.track}" stroke-width="0.8" stroke-dasharray="4 4"/>`];
+  // The bottom bar stays visible at 0% so a fully retracted screen is still shown.
+  out.push(`<rect x="${f1(x)}" y="${f1(top + Math.max(fill, 3) - 3)}" width="${f1(w)}" height="3" fill="${COLORS.dropEdge}"/>`);
   if (fill > 0) {
     out.push(`<rect x="${f1(x)}" y="${top}" width="${f1(w)}" height="${f1(fill)}" fill="${COLORS.drop}"/>`);
     out.push(`<rect x="${f1(x)}" y="${f1(top + fill - 3)}" width="${f1(w)}" height="3" fill="${COLORS.dropEdge}"/>`);
@@ -630,10 +632,10 @@ function renderNatureBack() {
     [[0, 0, 30], [-20, 22, 24], [20, 20, 26], [-6, 40, 22]].forEach(([dx, dy, r], i) =>
       o.push(`<circle cx="${cx + dx * k}" cy="${top + 28 + dy * k}" r="${r * k}" fill="${i % 2 ? '#2f4a37' : '#355540'}" opacity="0.95"/>`));
   };
-  tree(40, 170, 1);
+  tree(26, 160, 0.85);
   // shrubs on the right instead of a tree
   const shrub = (cx, rr, c) => o.push(`<ellipse cx="${cx}" cy="${G.ground - rr * 0.85}" rx="${rr * 1.05}" ry="${rr}" fill="${c}"/>`);
-  shrub(650, 40, '#2c4534'); shrub(622, 28, '#34513c'); shrub(668, 30, '#3a5c44'); shrub(640, 24, '#3f6348'); shrub(612, 16, '#3a5c44'); shrub(662, 14, '#47704f');
+  shrub(652, 34, '#2c4534'); shrub(634, 22, '#34513c'); shrub(672, 26, '#3a5c44'); shrub(650, 20, '#3f6348'); shrub(626, 13, '#3a5c44'); shrub(666, 12, '#47704f');
   // distant low hedge
   const hx0 = G.leftBarX - 18;
   const hx1 = G.rightBarX + G.barW + 18;
@@ -678,8 +680,8 @@ function renderNatureFront() {
     o.push(`<ellipse cx="${cx - rr * 0.5}" cy="${G.ground - rr * 0.9}" rx="${rr}" ry="${rr * 0.8}" fill="#3b5e46"/>`);
     o.push(`<ellipse cx="${cx + rr * 0.6}" cy="${G.ground - rr * 0.7}" rx="${rr * 0.9}" ry="${rr * 0.75}" fill="#355540"/>`);
   };
-  bush(22, 14); bush(58, 8);
-  [[14, 40, '#d49ab0'], [30, 36, '#e0c76e'], [606, 30, '#d49ab0'], [64, 28, '#e0c76e'], [676, 24, '#e0c76e']].forEach(([x, dy, c]) =>
+  bush(14, 12); bush(42, 7);
+  [[8, 40, '#d49ab0'], [24, 36, '#e0c76e'], [46, 28, '#e0c76e'], [676, 24, '#e0c76e']].forEach(([x, dy, c]) =>
     o.push(`<circle cx="${x}" cy="${G.ground - dy / 2 - 6}" r="1.8" fill="${c}"/>`));
   return o;
 }
@@ -706,10 +708,24 @@ function renderPergolaSVG(m, opts) {
   if (m.roofs.length) {
     const roofOut = renderRoofs(m, lights, marks);
     out.push(...roofOut);
-    // Roof and LED labels share one row, each with a dashed leader to the roof.
+    // Roof labels share the LED label row (state on top, name below), above the side
+    // screens: one roof on the right, two roofs with roof 1 left and roof 2 right.
+    // A 45-degree dashed leader runs down to the nearest top corner of the roof.
+    const n = roofOut.labels.length;
+    const ry = G.roofY - 22;
+    roofOut.labels.forEach((r, i) => {
+      const right = n === 1 || i === n - 1;
+      const cx = (right ? G.rightBarX : G.leftBarX) + G.barW / 2;
+      const name = clip(r.name, 12);
+      const edge = right ? r.x + r.w : r.x;
+      const d = G.roofY - (ry + 6);
+      const sx = edge + (right ? d : -d);
+      out.push(`<path d="M${f1(sx)} ${ry + 6}L${f1(edge)} ${G.roofY}" fill="none" style="stroke:var(--secondary-text-color,#7a8694)" stroke-width="0.8" stroke-dasharray="3 3"/>`);
+      out.push(labelText(cx, ry, name, 'middle', 14));
+      out.push(labelText(cx, ry - 17, roofState(r.pct), 'middle', 12));
+    });
+    // LED labels in one row above the roofs, each with a dashed leader down to the roof.
     const items = [];
-    roofOut.labels.forEach((r) =>
-      items.push({ anchor: r.x + Math.min(34, r.w / 2), name: clip(r.name, 16), state: roofState(r.pct) }));
     marks.forEach(({ led, cx }) =>
       items.push({ anchor: cx, name: clip(led.name, 14), state: led.on ? 'on' : 'off' }));
     const y = G.roofY - 22;
