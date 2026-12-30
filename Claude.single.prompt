@@ -14,6 +14,8 @@ CONFIGURATION (schema v2)
 - quick_set: roofs all|each|false, screens all|each|grouped|false, leds all|each|false (true and per_side are accepted aliases for all and each).
 - show_person (default false), screen_height in metres (default 3), light_effect (default true).
 - color: RAL code ("RAL 7016", "7016", "ral7016") or #hex. Default RAL 9008 (structure anthracite grey, drawn close to RAL 7016). Include a table of about 27 common RAL colours.
+- slats_color: roof slats, RAL code or #hex, default RAL 9002 (grey white); dark slat colours are lightened slightly so they stay visible.
+- screen_color: screen fabric from the Sunconfex Sergé collection used by Renson, default SC3030 charcoal (antraciet), plus grey, pearl, white, linen, bronze selected by name, or #hex. Text on the screens turns dark on light fabrics.
 - show_nature (default true), transparent_background (default true).
 - Reject limit violations, missing entities, bad orientation, bad quick_set values and unknown colours with a readable error.
 - Backwards compatibility: the old flat v1 keys (roof_cover, screen_left, screen_right, led_left, led_right, their buttons and sliders) are translated automatically to one vertical roof, two front screens (60 / 30 %) and two LEDs.
@@ -25,7 +27,7 @@ DRAWING (one SVG, viewBox 680 wide, front view only)
 - Left and right screens are small bars beside the pergola.
 - Optional silhouette of a person (1.75 m) in the middle of the widest front screen, scaled to screen_height, drawn as my own original shape.
 - Labels, one row above the roofs: roof and LED names, each with its state centred above the name ("closed", "open", "45%", "on", "off", no brackets) and a dashed leader line down to the roof. Labels that would touch are pushed sideways. Below the pergola: the name of every front screen with its percentage centred underneath, and the same for "Left screen" and "Right screen".
-- Colour: posts, roof frame and slats follow the configured colour; dark colours get a light outline.
+- Colour: posts and roof frame follow `color`, slats follow `slats_color`, screens follow `screen_color`; dark frame colours get a light outline.
 - Nature (show_nature): grass and a tree on the left, a cluster of shrubs and a flower bed on the right, bushes at the edges, one row of flagstones under the pergola with a soft ground shadow, no grass and no stones at the level of the person. Muted colours. Without nature only the shadow and a ground line are drawn.
 
 CONTROLS UNDER THE DRAWING

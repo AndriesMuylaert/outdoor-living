@@ -18,7 +18,7 @@ A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the
 - **Quick-set rows:** one-tap 0 / 25 / 50 / 75 / 100 % for all roofs and screens, and Off / My (~50%) / On for the LEDs.
 - **Visual editor** to add and remove roofs, screens and LEDs.
 - **Backwards compatible:** v1 configurations keep working without changes.
-- **Colours:** frame and posts (default `RAL 9008`, structure anthracite), roof slats (default `RAL 9002`) and screen fabric (default Sergé `SC3030` anthracite) are each configurable with a RAL code or any `#hex` value.
+- **Colours:** frame and posts (default `RAL 9008`, structure anthracite), roof slats (default `RAL 9002`) and screen fabric (default Sunconfex Sergé `SC3030` charcoal / antraciet) are each configurable. Frame and slats take a RAL code or a `#hex` value, the screens a Sergé fabric or a `#hex` value.
 - **Labels and status:** roofs, LEDs, screens and side screens are named in the drawing, with their state (`closed` / `open` / `45%`, `on` / `off`) or percentage.
 - **Nature:** optional trees, shrubs, flowers and a flagstone edge around the pergola (`show_nature`, on by default).
 - **Follows your Home Assistant theme:** transparent background, theme colours and fonts (light and dark), no hover effects, tap-friendly buttons without lingering highlight.
@@ -104,7 +104,7 @@ show_person: false             # optional, silhouette for scale
 screen_height: 3               # metres, only used to scale the person
 color: RAL 9008                # optional, frame and posts (RAL code or #hex), default RAL 9008
 slats_color: RAL 9002          # optional, roof slats, default RAL 9002
-screen_color: SC3030           # optional, screen fabric: SC3030 (default), a RAL code or #hex
+screen_color: SC3030           # optional, Sergé fabric: SC3030 (default), grey, pearl, white, linen, bronze, or #hex
 show_nature: true              # trees, shrubs, flowers (default true)
 transparent_background: true   # follow the Home Assistant theme (default true)
 ```
@@ -122,11 +122,24 @@ transparent_background: true   # follow the Home Assistant theme (default true)
 | `show_person`, `screen_height` | Optional person silhouette (1.75 m) drawn to the scale of the screens. |
 | `color` | Colour of the posts and the roof frame: a RAL code (`RAL 7016`, `ral7016` or `7016`) from the table below, or any `#rrggbb` / `#rgb` value. Default is `RAL 9008` (structure anthracite grey). |
 | `slats_color` | Colour of the roof slats, same formats as `color`. Default is `RAL 9002`. Very dark colours are lightened a little in the drawing so the slats stay visible. |
-| `screen_color` | Colour of the screens: `SC3030` (Sergé SC3030 anthracite, the default), a RAL code or a `#hex` value. The percentage text switches to dark on light fabrics. |
+| `screen_color` | Screen fabric from the Sunconfex Sergé collection (the fabric used by Renson): `SC3030` (charcoal / antraciet, the default), `grey`, `pearl`, `white`, `linen` or `bronze`. Any `#hex` value also works. The percentage text switches to dark on light fabrics. |
 | `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
 | `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 
 The card shows a clear error when a limit is exceeded (for example 3 roofs or 4 LEDs) or an `entity` is missing.
+
+### Screen fabrics
+
+`SC3030` is the Sergé charcoal (antraciet) fabric. The other fabrics are selected by their colour name because I could not verify their Sunconfex codes. The drawn colours are approximations, so use a `#hex` value for an exact match.
+
+| `screen_color` | Fabric |
+|---|---|
+| `SC3030` (default) | Sergé charcoal / antraciet |
+| `grey` | Sergé grey |
+| `pearl` | Sergé pearl |
+| `white` | Sergé white |
+| `linen` | Sergé linen |
+| `bronze` | Sergé bronze |
 
 ### RAL colours
 

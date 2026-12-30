@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.2.0
+ * Version: 3.3.0
  */
 
-const CARD_VERSION = '3.2.0';
+const CARD_VERSION = '3.3.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -159,8 +159,18 @@ const DEFAULT_COLOR = 'RAL 9008'; // frame and posts
 const DEFAULT_SLATS = 'RAL 9002'; // roof slats
 const DEFAULT_SCREEN = 'SC3030'; // screen fabric
 
-// Screen fabrics (not RAL colours).
-const FABRIC_COLORS = { SC3030: ['#3A3E42', 'Sergé SC3030 anthracite'] };
+// Screen fabrics: Sunconfex Sergé collection (the fabric used by Renson). Only the
+// charcoal code (SC3030) is known with certainty; the other colours are selected by
+// name. The hex values are approximations of the fabric colours.
+const FABRIC_COLORS = {
+  SC3030: ['#3A3E42', 'Sergé SC3030 charcoal (antraciet)'],
+  grey: ['#8B8E90', 'Sergé grey'],
+  pearl: ['#D5D3CD', 'Sergé pearl'],
+  white: ['#EFEDE6', 'Sergé white'],
+  linen: ['#D6CBB5', 'Sergé linen'],
+  bronze: ['#7B6350', 'Sergé bronze'],
+};
+const FABRIC_ALIASES = { charcoal: 'SC3030', antraciet: 'SC3030', antracite: 'SC3030', anthracite: 'SC3030', grijs: 'grey', wit: 'white', parel: 'pearl', brons: 'bronze' };
 
 // "RAL 7016", "ral7016", "7016", 7016 or "#293133" -> "#293133"; empty -> null
 function parseColor(v) {
@@ -179,9 +189,17 @@ function parseColor(v) {
 // Screen fabric: "SC3030", "Sergé SC 3030", a RAL code or a #hex value
 function parseScreenColor(v) {
   if (v === undefined || v === null || v === '') v = DEFAULT_SCREEN;
-  const m = String(v).match(/sc\s*-?\s*(\d{4})/i);
+  const text = String(v).trim();
+  const m = text.match(/sc\d?\s*-?\s*(\d{4})/i);
   if (m && FABRIC_COLORS[`SC${m[1]}`]) return FABRIC_COLORS[`SC${m[1]}`][0].toLowerCase();
-  return parseColor(v);
+  const word = text.toLowerCase().replace(/sunconfex|serg[eé]|sc5?|[\s_-]+/g, '');
+  const key = FABRIC_COLORS[word] ? word : FABRIC_ALIASES[word];
+  if (key) return FABRIC_COLORS[key][0].toLowerCase();
+  try {
+    return parseColor(text); // a #hex value (a RAL code is still accepted for configs written for v3.2)
+  } catch (err) {
+    throw new Error(`screen_color: unknown fabric "${text}" - use a Sergé colour (SC3030, grey, pearl, white, linen, bronze) or a #hex value`);
+  }
 }
 
 function normalizeOptions(raw) {
@@ -1148,7 +1166,7 @@ function setPath(obj, path, value) {
 }
 
 function screenOptions(current) {
-  const opts = [...Object.entries(FABRIC_COLORS).map(([code, [, name]]) => [code, `${name}${code === DEFAULT_SCREEN ? ' (default)' : ''}`]), ...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}`])];
+  const opts = Object.entries(FABRIC_COLORS).map(([code, [, name]]) => [code, `${name}${code === DEFAULT_SCREEN ? ' (default)' : ''}`]);
   if (current && !opts.some(([v]) => v === String(current))) opts.push([String(current), String(current)]);
   return opts;
 }
@@ -1289,7 +1307,7 @@ class RensonPergolaCardEditor extends HTMLElement {
       <h3>Display</h3>
       ${this._select('Frame and posts colour (RAL)', 'color', colorOptions(c.color, DEFAULT_COLOR), DEFAULT_COLOR)}
       ${this._select('Roof slats colour (RAL)', 'slats_color', colorOptions(c.slats_color, DEFAULT_SLATS), DEFAULT_SLATS)}
-      ${this._select('Screen fabric', 'screen_color', screenOptions(c.screen_color), DEFAULT_SCREEN)}
+      ${this._select('Screen fabric (Sergé)', 'screen_color', screenOptions(c.screen_color), DEFAULT_SCREEN)}
       ${this._check('Show nature (trees, shrubs, flowers)', 'show_nature', true)}
       ${this._check('Transparent background (follows the Home Assistant theme)', 'transparent_background', true)}
       ${this._check('Show silhouette of a person', 'show_person', false)}
