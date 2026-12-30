@@ -18,7 +18,10 @@ A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the
 - **Quick-set rows:** one-tap 0 / 25 / 50 / 75 / 100 % for all roofs and screens, and Off / My (~50%) / On for the LEDs.
 - **Visual editor** to add and remove roofs, screens and LEDs.
 - **Backwards compatible:** v1 configurations keep working without changes.
-- Dark theme, no hover effects, tap-friendly buttons without lingering highlight.
+- **Pergola colour:** give the frame and slats a RAL colour (for example `RAL 7016` anthracite or `RAL 9016` white) or any `#hex` value.
+- **Labels and status:** roofs, LEDs, screens and side screens are named in the drawing, with their state (`closed` / `open` / `45%`, `on` / `off`) or percentage.
+- **Nature:** optional trees, shrubs, flowers and a flagstone edge around the pergola (`show_nature`, on by default).
+- **Follows your Home Assistant theme:** transparent background, theme colours and fonts (light and dark), no hover effects, tap-friendly buttons without lingering highlight.
 
 ## Preview
 
@@ -28,13 +31,17 @@ Drawings below are produced by the card's own renderer (the pergola drawing only
 
 ![Camargue pergola](./docs/pergola-current.png)
 
-**Large setup** (2 horizontal roofs, 2 front + 2 side screens, 3 LEDs, person for scale):
+**Large setup in anthracite** (`color: RAL 7016`, 2 horizontal roofs, 2 front + 2 side screens):
 
 ![Large pergola](./docs/pergola-large.png)
 
 **Vertical roof with a person for scale** (`show_person: true`):
 
 ![Pergola with person](./docs/pergola-person.png)
+
+**White pergola** (`color: RAL 9016`, 2 roofs, one fully open and one at 55%):
+
+![White pergola](./docs/pergola-white.png)
 
 ## Installation
 
@@ -87,6 +94,9 @@ quick_set:                     # each: all (default) | each | false
   leds: all                    # one row for all LEDs, one row for each LED, or none
 show_person: false             # optional, silhouette for scale
 screen_height: 3               # metres, only used to scale the person
+color: RAL 7016                # optional, colour of frame and slats (RAL code or #hex)
+show_nature: true              # trees, shrubs, flowers (default true)
+transparent_background: true   # follow the Home Assistant theme (default true)
 ```
 
 ### Options
@@ -100,8 +110,32 @@ screen_height: 3               # metres, only used to scale the person
 | `leds[]` | `light` (required), `name`, `roof`, `position`, `my_button`, `slider`. |
 | `quick_set` | `roofs`, `screens`, `leds`. Each is `all` (one row for all), `each` (one row for each roof / screen / LED) or `false` (no quick-set). `screens` also accepts `grouped`: one row for the front screens together and one row for each side screen. Roofs and screens get 0 / 25 / 50 / 75 / 100 %, LEDs get 0 / 50 / 100 %. The old values `true` and `per_side` still work (`all` and `each`). |
 | `show_person`, `screen_height` | Optional person silhouette (1.75 m) drawn to the scale of the screens. |
+| `color` | Colour of the posts, roof frame and slats: a RAL code (`RAL 7016`, `ral7016` or `7016`) from the table below, or any `#rrggbb` / `#rgb` value. Default is a neutral blue-grey. |
+| `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
+| `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 
 The card shows a clear error when a limit is exceeded (for example 3 roofs or 4 LEDs) or an `entity` is missing.
+
+### RAL colours
+
+The RAL values are digital approximations. Use a `#hex` value for an exact match with your own pergola.
+
+| RAL | Name | RAL | Name |
+|---|---|---|---|
+| 1013 | Oyster white | 7035 | Light grey |
+| 1015 | Light ivory | 7038 | Agate grey |
+| 3004 | Purple red | 7039 | Quartz grey |
+| 5008 | Grey blue | 7040 | Window grey |
+| 5014 | Pigeon blue | 8014 | Sepia brown |
+| 6005 | Moss green | 8017 | Chocolate brown |
+| 6009 | Fir green | 9001 | Cream |
+| 7011 | Iron grey | 9005 | Jet black |
+| 7012 | Basalt grey | 9006 | White aluminium |
+| 7015 | Slate grey | 9007 | Grey aluminium |
+| 7016 | Anthracite grey | 9010 | Pure white |
+| 7021 | Black grey | 9016 | Traffic white |
+| 7022 | Umbra grey | 9017 | Traffic black |
+| 7024 | Graphite grey | | |
 
 ### Roof panels and LEDs
 

@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.0.0
+ * Version: 3.1.0
  */
 
-const CARD_VERSION = '3.0.0';
+const CARD_VERSION = '3.1.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -67,6 +67,8 @@ function tiltPct(stateObj) {
 //   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
 //   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
 //   show_person, screen_height (metres)
+//   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats
+//   show_nature (default true), transparent_background (default true)
 //
 // The previous flat keys (roof_cover, screen_left, ...) are translated
 // automatically so existing dashboards keep working.
@@ -118,12 +120,60 @@ function normalizeQuickSet(raw) {
   return { roofs: mode('roofs'), screens: mode('screens'), leds: mode('leds') };
 }
 
+// Common RAL Classic colours (digital approximations).
+const RAL_COLORS = {
+  1013: ['#E3D9C6', 'Oyster white'],
+  1015: ['#E6D2B5', 'Light ivory'],
+  3004: ['#6B1C23', 'Purple red'],
+  5008: ['#26252D', 'Grey blue'],
+  5014: ['#637D96', 'Pigeon blue'],
+  6005: ['#2F4538', 'Moss green'],
+  6009: ['#27352A', 'Fir green'],
+  7011: ['#555D61', 'Iron grey'],
+  7012: ['#4D5645', 'Basalt grey'],
+  7015: ['#51565C', 'Slate grey'],
+  7016: ['#293133', 'Anthracite grey'],
+  7021: ['#23282B', 'Black grey'],
+  7022: ['#332F2C', 'Umbra grey'],
+  7024: ['#474A51', 'Graphite grey'],
+  7035: ['#CBD0CC', 'Light grey'],
+  7038: ['#B0B0A9', 'Agate grey'],
+  7039: ['#6C6960', 'Quartz grey'],
+  7040: ['#9DA3A6', 'Window grey'],
+  8014: ['#4E3B31', 'Sepia brown'],
+  8017: ['#45322E', 'Chocolate brown'],
+  9001: ['#E9E0D2', 'Cream'],
+  9005: ['#0A0A0D', 'Jet black'],
+  9006: ['#A5A5A5', 'White aluminium'],
+  9007: ['#8F8F8F', 'Grey aluminium'],
+  9010: ['#F1EDE1', 'Pure white'],
+  9016: ['#F1F0EA', 'Traffic white'],
+  9017: ['#29292A', 'Traffic black'],
+};
+
+// "RAL 7016", "ral7016", "7016", 7016 or "#293133" -> "#293133"; empty -> null
+function parseColor(v) {
+  if (v === undefined || v === null || v === '' || v === false) return null;
+  const t = String(v).trim();
+  const hex = t.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hex) {
+    const h = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1];
+    return `#${h.toLowerCase()}`;
+  }
+  const ral = t.match(/^(?:ral)?[\s-]*(\d{4})$/i);
+  if (ral && RAL_COLORS[ral[1]]) return RAL_COLORS[ral[1]][0].toLowerCase();
+  throw new Error(`color: unknown colour "${t}" - use a RAL code from the README (e.g. RAL 7016) or a #hex value`);
+}
+
 function normalizeOptions(raw) {
   const height = num(raw.screen_height, 3);
   return {
     show_person: raw.show_person === true,
     screen_height: height > 0 ? height : 3,
     light_effect: raw.light_effect !== false,
+    show_nature: raw.show_nature !== false,
+    transparent_background: raw.transparent_background !== false,
+    color: parseColor(raw.color),
   };
 }
 
@@ -227,6 +277,9 @@ function normalizeLegacy(raw) {
     show_person: raw.show_person,
     screen_height: raw.screen_height,
     light_effect: raw.light_effect,
+    show_nature: raw.show_nature,
+    transparent_background: raw.transparent_background,
+    color: raw.color,
   };
   const cfg = normalizeNew(migrated);
   cfg.legacy = true;
@@ -258,6 +311,9 @@ function toPlainConfig(cfg) {
   });
   if (cfg.options.show_person) out.show_person = true;
   if (cfg.options.screen_height !== 3) out.screen_height = cfg.options.screen_height;
+  if (cfg.options.show_nature === false) out.show_nature = false;
+  if (cfg.options.transparent_background === false) out.transparent_background = false;
+  if (cfg.options.color) out.color = cfg.options.color;
   return out;
 }
 
@@ -281,7 +337,7 @@ const G = {
   rightBarX: 572,
 };
 
-const COLORS = {
+const BASE_COLORS = {
   roofBody: '#2c353c',
   roofStroke: '#455a64',
   panel: '#b0bec5',
@@ -293,8 +349,33 @@ const COLORS = {
   ledOff: '#546e7a',
   text: 'rgba(255,255,255,0.55)',
   textMuted: '#7a8694',
-  label: 'rgba(255,255,255,0.7)',
+  postStroke: 'none',
 };
+let COLORS = BASE_COLORS;
+
+const mixHex = (hex, other, t) => {
+  const a = hex.replace('#', '');
+  const b = other.replace('#', '');
+  const ch = (i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - t) + parseInt(b.slice(i, i + 2), 16) * t);
+  return `#${[0, 2, 4].map((i) => ch(i).toString(16).padStart(2, '0')).join('')}`;
+};
+const luminance = (hex) => {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+};
+// Colours of frame and slats follow the configured pergola colour.
+function paletteFor(color) {
+  if (!color) return BASE_COLORS;
+  const dark = luminance(color) < 0.3;
+  return {
+    ...BASE_COLORS,
+    post: color,
+    postStroke: mixHex(color, dark ? '#ffffff' : '#000000', dark ? 0.3 : 0.25),
+    roofBody: mixHex(color, '#000000', dark ? 0.1 : 0.45),
+    roofStroke: mixHex(color, dark ? '#ffffff' : '#000000', dark ? 0.35 : 0.25),
+    panel: dark ? mixHex(color, '#ffffff', 0.45) : color,
+  };
+}
 
 const f1 = (n) => Math.round(n * 10) / 10;
 
@@ -342,7 +423,7 @@ function renderRoofs(m, lights, marks) {
     rx += w + gap;
     out.push(`<rect x="${f1(x)}" y="${G.roofY}" width="${f1(w)}" height="${G.roofH}" rx="4" fill="${COLORS.roofBody}" stroke="${COLORS.roofStroke}" stroke-width="0.7"/>`);
 
-    roofLabels.push({ x, name: roof.name });
+    roofLabels.push({ x, w, name: roof.name, pct: roof.pct });
     const ledsHere = m.leds.filter((l) => l.roof === ri + 1);
     const panelSegs = [];
     const ledSegs = [];
@@ -411,23 +492,112 @@ function renderScreenTrack(x, w, pct, withLabel) {
     out.push(`<rect x="${f1(x)}" y="${f1(top + fill - 3)}" width="${f1(w)}" height="3" fill="${COLORS.dropEdge}"/>`);
     out.push(`<rect x="${f1(x)}" y="${top}" width="${f1(w)}" height="${f1(Math.min(8, fill))}" fill="#000" opacity="0.28"/>`);
     if (withLabel && fill > 24) {
-      out.push(`<text x="${f1(x + w / 2)}" y="${f1(top + fill - 9)}" text-anchor="middle" font-size="16" font-family="DM Mono, monospace" fill="${COLORS.text}">${pct}%</text>`);
+      out.push(`<text x="${f1(x + w / 2)}" y="${f1(top + fill - 9)}" text-anchor="middle" font-size="16" font-family="ui-monospace, Menlo, Consolas, monospace" fill="${COLORS.text}">${pct}%</text>`);
     }
   }
   return out;
 }
 
-const LABEL_FONT = 'DM Mono, monospace';
+const LABEL_FONT = 'ui-monospace, Menlo, Consolas, monospace';
 const clip = (text, max) => {
   const t = String(text);
   return t.length > max ? `${t.slice(0, Math.max(1, max - 1))}…` : t;
 };
 const labelText = (x, y, text, anchor, size) =>
-  `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${anchor || 'middle'}" font-size="${size || 13}" font-family="${LABEL_FONT}" fill="${COLORS.label}">${esc(text)}</text>`;
+  `<text x="${f1(x)}" y="${f1(y)}" text-anchor="${anchor || 'middle'}" font-size="${size || 13}" font-family="${LABEL_FONT}" style="fill:var(--primary-text-color,#e8eaed);opacity:0.8">${esc(text)}</text>`;
 
-const sideName = (name, fallback) => (/^(left|right) screen$/i.test(name) ? fallback : clip(name, 12));
+const roofState = (pct) => (pct <= 0 ? 'closed' : pct >= 100 ? 'open' : `${pct}%`);
+
+// Labels for roofs and LEDs share one row; labels that would touch are pushed sideways.
+function layoutTopLabels(items, width) {
+  const GAP = 10;
+  const wOf = (t) => t.text.length * 8.4;
+  const sorted = [...items].sort((a, b) => a.anchor - b.anchor);
+  let prev = -Infinity;
+  sorted.forEach((it) => {
+    const w = wOf(it);
+    it.cx = Math.max(it.anchor, prev + GAP + w / 2, w / 2 + 2);
+    prev = it.cx + w / 2;
+  });
+  let next = Infinity; // pull back from the right edge
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const it = sorted[i];
+    const w = wOf(it);
+    const maxCx = Math.min(width - w / 2 - 2, next - GAP - w / 2);
+    if (it.cx > maxCx) it.cx = maxCx;
+    next = it.cx - w / 2;
+  }
+  return sorted;
+}
+
+const rnd = (seed) => () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296);
+
+function renderNatureBack() {
+  const o = [];
+  const tree = (cx, h, k) => {
+    const top = G.ground - h;
+    o.push(`<rect x="${cx - 4}" y="${top + h * 0.45}" width="8" height="${h * 0.55}" fill="#4b3d33" opacity="0.9"/>`);
+    [[0, 0, 30], [-20, 22, 24], [20, 20, 26], [-6, 40, 22]].forEach(([dx, dy, r], i) =>
+      o.push(`<circle cx="${cx + dx * k}" cy="${top + 28 + dy * k}" r="${r * k}" fill="${i % 2 ? '#2f4a37' : '#355540'}" opacity="0.95"/>`));
+  };
+  tree(40, 170, 1);
+  // shrubs on the right instead of a tree
+  const shrub = (cx, rr, c) => o.push(`<ellipse cx="${cx}" cy="${G.ground - rr * 0.85}" rx="${rr * 1.05}" ry="${rr}" fill="${c}"/>`);
+  shrub(650, 40, '#2c4534'); shrub(622, 28, '#34513c'); shrub(668, 30, '#3a5c44'); shrub(640, 24, '#3f6348'); shrub(612, 16, '#3a5c44'); shrub(662, 14, '#47704f');
+  // distant low hedge
+  const hx0 = G.leftBarX - 18;
+  const hx1 = G.rightBarX + G.barW + 18;
+  o.push(`<rect x="0" y="${G.ground - 14}" width="${hx0}" height="14" fill="#2a3f30" opacity="0.6"/>`);
+  o.push(`<rect x="${hx1}" y="${G.ground - 14}" width="${G.W - hx1}" height="14" fill="#2a3f30" opacity="0.6"/>`);
+  return o;
+}
+
+function renderNatureFront() {
+  const o = [];
+  const r = rnd(7);
+  // Terrace under and around the pergola, grass only outside it
+  const tx0 = G.leftBarX - 18;
+  const tx1 = G.rightBarX + G.barW + 18;
+  o.push(`<rect x="0" y="${G.ground}" width="${tx0}" height="5" fill="#2f4636"/>`);
+  o.push(`<rect x="${tx1}" y="${G.ground}" width="${G.W - tx1}" height="5" fill="#3a3129"/>`);
+  // One row of natural flagstones below the feet, with a soft shadow under it
+  const stones = ['#4a4f55', '#52575d', '#43484e', '#575c61', '#4d5258', '#3f444a'];
+  for (let x = tx0; x < tx1; ) {
+    const w = 26 + r() * 26;
+    const x1 = Math.min(x + w, tx1);
+    o.push(`<rect x="${f1(x)}" y="${G.ground}" width="${f1(x1 - x - 1)}" height="5" rx="1" fill="${stones[Math.floor(r() * stones.length)]}"/>`);
+    x += w;
+  }
+  o.push(`<rect x="${tx0}" y="${G.ground}" width="${tx1 - tx0}" height="1.2" fill="#6a7077" opacity="0.8"/>`);
+  o.push(`<ellipse cx="${(tx0 + tx1) / 2}" cy="${G.ground + 8}" rx="${(tx1 - tx0) / 2}" ry="4" fill="#000" opacity="0.3"/>`);
+  for (let x = 6; x < G.W; x += 9 + r() * 10) {
+    if (x > tx0 - 4) continue; // grass only on the left; flower bed on the right
+    const h = 4 + r() * 5;
+    o.push(`<path d="M${f1(x)} ${G.ground}l${f1(-2 - r() * 2)} ${f1(-h)}M${f1(x)} ${G.ground}l${f1(r() * 2 - 1)} ${f1(-h - 2)}M${f1(x)} ${G.ground}l${f1(2 + r() * 2)} ${f1(-h)}" stroke="#4a6e52" stroke-width="1.3" stroke-linecap="round" fill="none"/>`);
+  }
+  // flower bed on the right
+  const fr2 = rnd(11);
+  const heads = ['#d49ab0', '#e0c76e', '#e9e4dc', '#a78bc9', '#e08a7a'];
+  for (let x = tx1 + 4; x < G.W - 2; x += 5 + fr2() * 6) {
+    const h = 7 + fr2() * 9;
+    o.push(`<line x1="${f1(x)}" y1="${G.ground}" x2="${f1(x + fr2() * 2 - 1)}" y2="${f1(G.ground - h)}" stroke="#4a6e52" stroke-width="1.1"/>`);
+    o.push(`<circle cx="${f1(x)}" cy="${f1(G.ground - h - 1)}" r="${f1(1.8 + fr2() * 1.3)}" fill="${heads[Math.floor(fr2() * heads.length)]}"/>`);
+  }
+  const bush = (cx, rr) => {
+    o.push(`<ellipse cx="${cx}" cy="${G.ground - rr * 0.6}" rx="${rr * 1.5}" ry="${rr}" fill="#2f4a37"/>`);
+    o.push(`<ellipse cx="${cx - rr * 0.5}" cy="${G.ground - rr * 0.9}" rx="${rr}" ry="${rr * 0.8}" fill="#3b5e46"/>`);
+    o.push(`<ellipse cx="${cx + rr * 0.6}" cy="${G.ground - rr * 0.7}" rx="${rr * 0.9}" ry="${rr * 0.75}" fill="#355540"/>`);
+  };
+  bush(22, 14); bush(58, 8);
+  [[14, 40, '#d49ab0'], [30, 36, '#e0c76e'], [606, 30, '#d49ab0'], [64, 28, '#e0c76e'], [676, 24, '#e0c76e']].forEach(([x, dy, c]) =>
+    o.push(`<circle cx="${x}" cy="${G.ground - dy / 2 - 6}" r="1.8" fill="${c}"/>`));
+  return o;
+}
+
+const sideName = (name) => clip(name, 14);
 
 function renderPergolaSVG(m, opts) {
+  COLORS = paletteFor(opts.color);
   const gx0 = G.pergolaX;
   const gx1 = G.pergolaX + G.pergolaW;
   const innerX = gx0 + G.postW;
@@ -436,49 +606,61 @@ function renderPergolaSVG(m, opts) {
   const lights = [];
   const marks = [];
   const out = [];
-  const hasLedLabels = m.roofs.length > 0 && m.leds.length > 0;
-  const topPad = hasLedLabels ? 24 : 0;
-  const bottomPad = m.front.length || m.left.length || m.right.length ? 0 : -16;
+  const topPad = m.roofs.length ? 36 : 0;
+  const bottomPad = m.front.length || m.left.length || m.right.length ? 18 : -16;
 
   out.push(`<defs><linearGradient id="rpc-light" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ffd54f" stop-opacity="0.45"/><stop offset="100%" stop-color="#ffd54f" stop-opacity="0"/></linearGradient></defs>`);
+  if (opts.show_nature) out.push(...renderNatureBack());
   out.push(`<ellipse cx="${(gx0 + gx1) / 2}" cy="${G.ground + 4}" rx="${G.pergolaW / 2 + 10}" ry="6" fill="#000" opacity="0.25"/>`);
 
   if (m.roofs.length) {
     const roofOut = renderRoofs(m, lights, marks);
     out.push(...roofOut);
-    // Roof names above each roof, LED names (with dashed leader) above those
-    const roofLabelY = G.roofY - 8;
-    roofOut.labels.forEach((r) => out.push(labelText(r.x + 4, roofLabelY, clip(r.name, 22), 'start', 14)));
-    marks.forEach(({ led, cx }) => {
-      const y = roofLabelY - 24;
-      out.push(`<line x1="${f1(cx)}" y1="${y + 6}" x2="${f1(cx)}" y2="${G.roofY - 2}" stroke="${COLORS.textMuted}" stroke-width="0.8" stroke-dasharray="3 3"/>`);
-      out.push(labelText(cx, y, `${clip(led.name, 14)}${led.on ? '' : ' (off)'}`, 'middle', 14));
+    // Roof and LED labels share one row, each with a dashed leader to the roof.
+    const items = [];
+    roofOut.labels.forEach((r) =>
+      items.push({ anchor: r.x + Math.min(34, r.w / 2), name: clip(r.name, 16), state: roofState(r.pct) }));
+    marks.forEach(({ led, cx }) =>
+      items.push({ anchor: cx, name: clip(led.name, 14), state: led.on ? 'on' : 'off' }));
+    const y = G.roofY - 22;
+    items.forEach((it) => { it.text = it.name.length > it.state.length ? it.name : it.state; });
+    layoutTopLabels(items, G.W).forEach((it) => {
+      const half = it.text.length * 4.2;
+      const off = it.anchor - it.cx;
+      let d = `M${f1(it.anchor)} ${G.roofY - 2}V${y + 6}`;
+      if (Math.abs(off) > half - 6) d += `H${f1(it.cx + Math.sign(off) * (half - 2))}`;
+      out.push(`<path d="${d}" fill="none" style="stroke:var(--secondary-text-color,#7a8694)" stroke-width="0.8" stroke-dasharray="3 3"/>`);
+      out.push(labelText(it.cx, y, it.name, 'middle', 14));
+      out.push(labelText(it.cx, y - 17, it.state, 'middle', 12));
     });
   }
 
   // Posts
   const postTop = m.roofs.length ? roofBottom : G.screenTop - 12;
-  out.push(`<rect x="${gx0}" y="${postTop}" width="${G.postW}" height="${G.ground - postTop}" fill="${COLORS.post}"/>`);
-  out.push(`<rect x="${gx1 - G.postW}" y="${postTop}" width="${G.postW}" height="${G.ground - postTop}" fill="${COLORS.post}"/>`);
+  out.push(`<rect x="${gx0}" y="${postTop}" width="${G.postW}" height="${G.ground - postTop}" fill="${COLORS.post}" stroke="${COLORS.postStroke}" stroke-width="0.6"/>`);
+  out.push(`<rect x="${gx1 - G.postW}" y="${postTop}" width="${G.postW}" height="${G.ground - postTop}" fill="${COLORS.post}" stroke="${COLORS.postStroke}" stroke-width="0.6"/>`);
 
   // Front screens
   const { segs, midPost } = layoutFront(m.front, innerX, innerW);
   if (midPost) {
-    out.push(`<rect x="${f1(midPost.x)}" y="${postTop}" width="${f1(midPost.w)}" height="${G.ground - postTop}" fill="${COLORS.post}"/>`);
+    out.push(`<rect x="${f1(midPost.x)}" y="${postTop}" width="${f1(midPost.w)}" height="${G.ground - postTop}" fill="${COLORS.post}" stroke="${COLORS.postStroke}" stroke-width="0.6"/>`);
   }
   segs.forEach(({ x, w, s }) => {
     out.push(...renderScreenTrack(x, w, s.pct, true));
     out.push(labelText(x + w / 2, G.ground + 24, clip(s.name, Math.floor(w / 7.6)), 'middle', 13));
+    out.push(labelText(x + w / 2, G.ground + 42, `${s.pct}%`, 'middle', 13));
   });
 
   // Side screens (small bars next to the pergola)
   if (m.left.length) {
     out.push(...renderScreenTrack(G.leftBarX, G.barW, m.left[0].pct, false));
-    out.push(labelText(G.leftBarX + G.barW / 2, G.ground + 24, `${sideName(m.left[0].name, 'Left')} ${m.left[0].pct}%`, 'middle', 13));
+    out.push(labelText(G.leftBarX + G.barW / 2, G.ground + 24, sideName(m.left[0].name, 'Left'), 'middle', 13));
+    out.push(labelText(G.leftBarX + G.barW / 2, G.ground + 42, `${m.left[0].pct}%`, 'middle', 13));
   }
   if (m.right.length) {
     out.push(...renderScreenTrack(G.rightBarX, G.barW, m.right[0].pct, false));
-    out.push(labelText(G.rightBarX + G.barW / 2, G.ground + 24, `${sideName(m.right[0].name, 'Right')} ${m.right[0].pct}%`, 'middle', 13));
+    out.push(labelText(G.rightBarX + G.barW / 2, G.ground + 24, sideName(m.right[0].name, 'Right'), 'middle', 13));
+    out.push(labelText(G.rightBarX + G.barW / 2, G.ground + 42, `${m.right[0].pct}%`, 'middle', 13));
   }
 
   // Downlight from lit LEDs
@@ -501,10 +683,11 @@ function renderPergolaSVG(m, opts) {
     const cx = target.x + target.w / 2;
     const scale = personH / 400;
     out.push(`<ellipse cx="${f1(cx)}" cy="${G.ground + 1}" rx="18" ry="3" fill="#000" opacity="0.3"/>`);
-    out.push(`<g transform="translate(${f1(cx)} ${f1(G.ground - personH)}) scale(${f1(scale * 1000) / 1000})" fill="#cfd8dc" opacity="0.55">${PERSON_PATHS}</g>`);
+    out.push(`<g transform="translate(${f1(cx)} ${f1(G.ground - personH)}) scale(${f1(scale * 1000) / 1000})" style="fill:var(--secondary-text-color,#cfd8dc)" opacity="0.55">${PERSON_PATHS}</g>`);
   }
 
-  out.push(`<line x1="${G.leftBarX - 16}" y1="${G.ground}" x2="${G.rightBarX + G.barW + 16}" y2="${G.ground}" stroke="#353b45" stroke-width="1"/>`);
+  if (opts.show_nature) out.push(...renderNatureFront());
+  else out.push(`<line x1="${G.leftBarX - 16}" y1="${G.ground}" x2="${G.rightBarX + G.barW + 16}" y2="${G.ground}" style="stroke:var(--divider-color,#353b45)" stroke-width="1"/>`);
 
   return `<svg class="pergola-svg" viewBox="0 0 ${G.W} ${G.H + topPad + bottomPad}" xmlns="http://www.w3.org/2000/svg"><g transform="translate(0 ${topPad})">${out.join('')}</g></svg>`;
 }
@@ -524,36 +707,36 @@ const ICONS = {
 const MY_ICON = `
   <svg viewBox="0 0 24 24" class="somfy-my-icon">
     <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2" fill="none" />
-    <text x="12" y="15.5" font-family="'DM Sans', sans-serif" font-weight="800" font-size="10.5" text-anchor="middle" fill="currentColor">my</text>
+    <text x="12" y="15.5" font-family="Roboto, Arial, sans-serif" font-weight="800" font-size="10.5" text-anchor="middle" fill="currentColor">my</text>
   </svg>`;
 
 const QUICK_PCTS = [0, 25, 50, 75, 100];
 const QUICK_LED_PCTS = [0, 50, 100];
 
 const STYLES = `
-  @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;800&family=DM+Mono:wght@400;500&display=swap');
-
   :host {
     display: block;
     -webkit-tap-highlight-color: transparent;
-    --bg: #1a1d21;
-    --surface: #22262c;
-    --surface2: #2a2f38;
-    --border: #353b45;
-    --accent: #4fc3f7;
+    /* Follows the Home Assistant theme; the fallbacks are the old dark colours. */
+    --surface: var(--secondary-background-color, #22262c);
+    --surface2: color-mix(in srgb, var(--primary-text-color, #e8eaed) 12%, transparent);
+    --border: var(--divider-color, #353b45);
+    --accent: var(--primary-color, #4fc3f7);
     --accent2: #ffd54f;
-    --text: #e8eaed;
-    --text-muted: #7a8694;
+    --text: var(--primary-text-color, #e8eaed);
+    --text-muted: var(--secondary-text-color, #7a8694);
     --green: #69f0ae;
-    font-family: 'DM Sans', sans-serif;
+    --mono: ui-monospace, 'Roboto Mono', Menlo, Consolas, monospace;
+    font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, 'Helvetica Neue', Arial, sans-serif));
   }
-  .card { background: var(--bg); border-radius: 16px; overflow: hidden; border: 1px solid var(--border); color: var(--text); user-select: none; }
+  .card { display: block; overflow: hidden; color: var(--text); user-select: none; }
+  .card.transparent { background: transparent; box-shadow: none; border: none; --ha-card-border-width: 0px; }
   .header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 12px; border-bottom: 1px solid var(--border); }
   .header-left { display: flex; align-items: center; gap: 10px; }
   .header-icon { width: 32px; height: 32px; background: linear-gradient(135deg, var(--accent), #0288d1); border-radius: 8px; display: flex; align-items: center; justify-content: center; }
   .header-icon svg { width: 18px; height: 18px; fill: white; }
   .card-title { font-size: 15px; font-weight: 600; letter-spacing: 0.2px; }
-  .card-subtitle { font-size: 11px; color: var(--text-muted); font-family: 'DM Mono', monospace; text-transform: uppercase; letter-spacing: 0.8px; }
+  .card-subtitle { font-size: 11px; color: var(--text-muted); font-family: var(--mono); text-transform: uppercase; letter-spacing: 0.8px; }
   .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 6px var(--green); }
   .pergola-viewport { padding: 12px 12px 4px; display: flex; justify-content: center; }
   .pergola-svg { width: 100%; max-width: 560px; height: auto; }
@@ -567,7 +750,7 @@ const STYLES = `
   .ctrl-icon svg { width: 18px; height: 18px; }
   .ctrl-info { flex: 1; min-width: 0; }
   .ctrl-label { font-size: 12px; font-weight: 500; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ctrl-pct { font-size: 20px; font-weight: 600; font-family: 'DM Mono', monospace; line-height: 1; }
+  .ctrl-pct { font-size: 20px; font-weight: 600; font-family: var(--mono); line-height: 1; }
   .ctrl-pct small { font-size: 12px; color: var(--text-muted); }
   .pct-bar-wrap { width: 100%; height: 4px; background: var(--surface2); border-radius: 2px; }
   .pct-bar { height: 100%; border-radius: 2px; background: linear-gradient(90deg, var(--accent), #0288d1); transition: width 0.5s ease; }
@@ -583,7 +766,7 @@ const STYLES = `
   .led-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
   .led-slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; border: none; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
   .quick-set-row { display: flex; gap: 6px; margin-top: 2px; }
-  .quick-set-row button { flex: 1; width: auto; height: 28px; font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 600; }
+  .quick-set-row button { flex: 1; width: auto; height: 28px; font-family: var(--mono); font-size: 11px; font-weight: 600; }
   .error { padding: 16px; color: #ef9a9a; font-size: 13px; }
 `;
 
@@ -681,7 +864,7 @@ class RensonPergolaCard extends HTMLElement {
 
     this.shadowRoot.innerHTML = `
       <style>${STYLES}</style>
-      <div class="card">
+      <ha-card class="card${cfg.options.transparent_background ? ' transparent' : ''}">
         <div class="header">
           <div class="header-left">
             <div class="header-icon"><svg viewBox="0 0 24 24"><path d="${ICONS.home}"/></svg></div>
@@ -698,7 +881,7 @@ class RensonPergolaCard extends HTMLElement {
           ${this._screenSection(m)}
           ${this._ledSection(m)}
         </div>
-      </div>`;
+      </ha-card>`;
   }
 
   _pctRow({ icon, color, label, pct, buttons, bar = true, extra = '' }) {
@@ -922,6 +1105,13 @@ function setPath(obj, path, value) {
   else o[last] = value;
 }
 
+// Options of the colour picker; a colour set in YAML that is not in the list stays selectable.
+function colorOptions(current) {
+  const opts = [['', 'Default (neutral)'], ...Object.entries(RAL_COLORS).map(([code, [, name]]) => [`RAL ${code}`, `RAL ${code} - ${name}`])];
+  if (current && !opts.some(([v]) => v === String(current))) opts.push([String(current), String(current)]);
+  return opts;
+}
+
 class RensonPergolaCardEditor extends HTMLElement {
   constructor() {
     super();
@@ -1049,6 +1239,9 @@ class RensonPergolaCardEditor extends HTMLElement {
       ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
       ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', [['all', 'One row for all LEDs'], ['each', 'One row for each LED']])}
       <h3>Display</h3>
+      ${this._select('Pergola colour (RAL)', 'color', colorOptions(c.color), '')}
+      ${this._check('Show nature (trees, shrubs, flowers)', 'show_nature', true)}
+      ${this._check('Transparent background (follows the Home Assistant theme)', 'transparent_background', true)}
       ${this._check('Show silhouette of a person', 'show_person', false)}
       ${this._text('Screen height (m)', 'screen_height', 'number', 'min="1" max="6" step="0.1"')}
     `;
@@ -1089,6 +1282,11 @@ class RensonPergolaCardEditor extends HTMLElement {
       value = el.value;
       if (/\.roof$/.test(path)) value = Number(value);
     } else value = el.value;
+    if (path === 'color' && value === '') {
+      delete this._config.color;
+      this._emit();
+      return;
+    }
     this._update(path, value);
   }
 
