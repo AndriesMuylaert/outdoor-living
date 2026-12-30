@@ -15,7 +15,7 @@ CONFIGURATION (schema v2)
 - show_person (default false), screen_height in metres (default 3), light_effect (default true).
 - color: RAL code ("RAL 7016", "7016", "ral7016") or #hex. Default RAL 9008 (structure anthracite grey, drawn close to RAL 7016). Include a table of about 27 common RAL colours.
 - slats_color: roof slats, RAL code or #hex, default RAL 9002 (grey white); dark slat colours are lightened slightly so they stay visible.
-- screen_color: screen fabric from the Sunconfex Sergé collection used by Renson, default SC3030 charcoal (antraciet), plus grey, pearl, white, linen, bronze selected by name, or #hex. Text on the screens turns dark on light fabrics.
+- screen_color: screen fabric from the Sunconfex Sergé collection used by Renson, default SC3030 charcoal (antraciet), chosen from the Sergé references of the Renson fabric guide (SC0202 ... SC6060, SCM31, SCM33, SCM36, SCM45), or #hex. Text on the screens turns dark on light fabrics.
 - show_nature (default true), transparent_background (default true).
 - Reject limit violations, missing entities, bad orientation, bad quick_set values and unknown colours with a readable error.
 - Backwards compatibility: the old flat v1 keys (roof_cover, screen_left, screen_right, led_left, led_right, their buttons and sliders) are translated automatically to one vertical roof, two front screens (60 / 30 %) and two LEDs.

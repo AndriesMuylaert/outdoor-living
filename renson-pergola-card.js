@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.3.0
+ * Version: 3.3.1
  */
 
-const CARD_VERSION = '3.3.0';
+const CARD_VERSION = '3.3.1';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -159,18 +159,46 @@ const DEFAULT_COLOR = 'RAL 9008'; // frame and posts
 const DEFAULT_SLATS = 'RAL 9002'; // roof slats
 const DEFAULT_SCREEN = 'SC3030'; // screen fabric
 
-// Screen fabrics: Sunconfex Sergé collection (the fabric used by Renson). Only the
-// charcoal code (SC3030) is known with certainty; the other colours are selected by
-// name. The hex values are approximations of the fabric colours.
+// Screen fabrics: the Sergé glass-fibre fabrics of the Renson fabric guide (Typologie
+// doeken, p. 212-213). A reference is "SC" + 4 digits. Fabrics that have a RAL
+// equivalent use that RAL colour. The others are my estimates from the printed
+// swatches, and the guide notes that printed colours can differ from the real fabric.
 const FABRIC_COLORS = {
-  SC3030: ['#3A3E42', 'Sergé SC3030 charcoal (antraciet)'],
-  grey: ['#8B8E90', 'Sergé grey'],
-  pearl: ['#D5D3CD', 'Sergé pearl'],
-  white: ['#EFEDE6', 'Sergé white'],
-  linen: ['#D6CBB5', 'Sergé linen'],
-  bronze: ['#7B6350', 'Sergé bronze'],
+  // colours with a corresponding RAL colour
+  SC0202: ['#F4F4F4', 'SC0202 (RAL 9003)'],
+  SC2020: ['#E6D2B5', 'SC2020 (RAL 1015)'],
+  SC4949: ['#A5A5A5', 'SC4949 (RAL 9006)'],
+  SC0707: ['#B0B0A9', 'SC0707 (RAL 7038)'],
+  SC0101: ['#7D7F7D', 'SC0101 (RAL 7037)'],
+  SC1111: ['#8F8B7C', 'SC1111 (RAL 7048)'],
+  SC5959: ['#293133', 'SC5959 (RAL 7016)'],
+  SC3030: ['#23282B', 'SC3030 charcoal / antraciet (RAL 7021)'],
+  SC6060: ['#0A0A0D', 'SC6060 (RAL 9005)'],
+  // other colours
+  SCM36: ['#E4E6E6', 'SCM36'],
+  SC2002: ['#E6DCC8', 'SC2002'],
+  SCM45: ['#A39E94', 'SCM45'],
+  SC1002: ['#D7C5AA', 'SC1002'],
+  SC0110: ['#8A7B6E', 'SC0110'],
+  SC0102: ['#9AA0A4', 'SC0102'],
+  SCM31: ['#BDBDBD', 'SCM31'],
+  SC0207: ['#B9ADAA', 'SC0207'],
+  SC0606: ['#4B3F37', 'SC0606'],
+  SC1011: ['#3A3A36', 'SC1011'],
+  SC0130: ['#2D3744', 'SC0130'],
+  SC1006: ['#8C6F4E', 'SC1006'],
+  SC2050: ['#7E8D84', 'SC2050'],
+  SCM33: ['#6E7A8C', 'SCM33'],
+  SC0140: ['#2E3A55', 'SC0140'],
+  // Architects' selection
+  SC3131: ['#6E7167', 'SC3131'],
+  SC3231: ['#7F7A63', 'SC3231'],
+  SC3232: ['#8A8060', 'SC3232'],
+  SC3301: ['#565A55', 'SC3301'],
+  SC3332: ['#6D6A5D', 'SC3332'],
+  SC3333: ['#6A6C66', 'SC3333'],
 };
-const FABRIC_ALIASES = { charcoal: 'SC3030', antraciet: 'SC3030', antracite: 'SC3030', anthracite: 'SC3030', grijs: 'grey', wit: 'white', parel: 'pearl', brons: 'bronze' };
+const FABRIC_ALIASES = { CHARCOAL: 'SC3030', ANTRACIET: 'SC3030', ANTRACITE: 'SC3030', ANTHRACITE: 'SC3030' };
 
 // "RAL 7016", "ral7016", "7016", 7016 or "#293133" -> "#293133"; empty -> null
 function parseColor(v) {
@@ -190,15 +218,17 @@ function parseColor(v) {
 function parseScreenColor(v) {
   if (v === undefined || v === null || v === '') v = DEFAULT_SCREEN;
   const text = String(v).trim();
-  const m = text.match(/sc\d?\s*-?\s*(\d{4})/i);
-  if (m && FABRIC_COLORS[`SC${m[1]}`]) return FABRIC_COLORS[`SC${m[1]}`][0].toLowerCase();
-  const word = text.toLowerCase().replace(/sunconfex|serg[eé]|sc5?|[\s_-]+/g, '');
-  const key = FABRIC_COLORS[word] ? word : FABRIC_ALIASES[word];
+  const word = text.toUpperCase().replace(/SUNCONFEX|SERG[EÉ]|[\s_-]+/g, '');
+  let key = FABRIC_COLORS[word] ? word : FABRIC_ALIASES[word];
+  if (!key) {
+    const m = word.match(/^SC\d?(\d{4})$/); // "SC5 3030" (Sunconfex notation) -> SC3030
+    if (m && FABRIC_COLORS[`SC${m[1]}`]) key = `SC${m[1]}`;
+  }
   if (key) return FABRIC_COLORS[key][0].toLowerCase();
   try {
     return parseColor(text); // a #hex value (a RAL code is still accepted for configs written for v3.2)
   } catch (err) {
-    throw new Error(`screen_color: unknown fabric "${text}" - use a Sergé colour (SC3030, grey, pearl, white, linen, bronze) or a #hex value`);
+    throw new Error(`screen_color: unknown fabric "${text}" - use a Sergé reference such as SC3030 (see the README) or a #hex value`);
   }
 }
 
