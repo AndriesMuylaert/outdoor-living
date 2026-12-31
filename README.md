@@ -1,6 +1,6 @@
 # 🌿 Renson Pergola Card
 
-> **This integration was fully generated with [Claude](https://claude.ai) by Anthropic.**
+> **This integration was made possible with the help of [Claude](https://claude.ai) from Anthropic.**
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 [![Default](https://img.shields.io/badge/Default-Integration-blue.svg?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
@@ -510,7 +510,7 @@ The **My** button sends the OverKiz "preferred position" command, which works if
 
 ## Credits
 
-This integration was fully generated with **[Claude](https://claude.ai)** by [Anthropic](https://www.anthropic.com).
+This integration was made possible with the help of **[Claude](https://claude.ai)** from [Anthropic](https://www.anthropic.com).
 
 ## License
 
