@@ -6,6 +6,8 @@
 [![Default](https://img.shields.io/badge/Default-Integration-blue.svg?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Andries%20Muylaert-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/AndriesMuylaert)
 
+[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=AndriesMuylaert&repository=outdoor-living&category=plugin)
+
 A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the Camargue) using the [OverKiz](https://www.home-assistant.io/integrations/overkiz/) integration. Describe your own pergola — roofs, screens and LEDs — and the card draws and controls exactly that.
 
 ## Features
@@ -54,6 +56,12 @@ The drawings below are produced by the card's own renderer. They show the pergol
 ## Installation
 
 ### Via HACS (recommended)
+
+Click the button to open this repository in HACS on your own Home Assistant (it asks for your instance URL the first time), then choose **Download**:
+
+[![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=AndriesMuylaert&repository=outdoor-living&category=plugin)
+
+Or add it by hand:
 
 1. Open **HACS → Frontend**.
 2. Click the **⋮ menu → Custom repositories**.
