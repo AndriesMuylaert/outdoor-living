@@ -18,6 +18,7 @@ A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the
 - **Screens:** open / My (stop) / close with live % readout, for the front (with widths), left and right.
 - **LEDs:** on / My (preferred position) / off, plus an optional position slider.
 - **Quick-set rows:** one-tap 0 / 25 / 50 / 75 / 100 % for all roofs and screens, and Off / My (~50%) / On for the LEDs.
+- **Automate:** up to 5 automations as on/off switches with your own text.
 - **Visual editor** to add and remove roofs, screens and LEDs.
 - **Backwards compatible:** v1 configurations keep working without changes.
 - **Colours:** frame and posts (default `RAL 9008`, structure anthracite), roof slats (default `RAL 9002`) and screen fabric (default Sergé `SC3030` charcoal / antraciet) are each configurable. Frame and slats take a RAL code or a `#hex` value, the screens a Sergé fabric reference of the Renson fabric guide or a `#hex` value.
@@ -118,6 +119,11 @@ reverse_buttons:               # swap the up / down arrows per group (default fa
   roofs: false
   screens: false
   leds: false
+automations:                   # optional, up to 5 switches in an "Automate" section
+  - entity: automation.open_camargue_dak_when_freezing
+    name: OPEN the roofs 5% when it starts freezing
+  - entity: automation.close_camargue_screens_when_sunset
+    name: CLOSE the screens at sunset
 button_text: false             # true = text instead of arrows (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF)
 transparent_background: true   # follow the Home Assistant theme (default true)
 ```
@@ -138,6 +144,7 @@ transparent_background: true   # follow the Home Assistant theme (default true)
 | `screen_color` | Screen fabric: a Sergé glass-fibre reference from the Renson fabric guide (default `SC3030`, charcoal / antraciet) from the table below, written like `SC3030`, `sc 3030` or `SC5 3030`, or any `#hex` value. The percentage text switches to dark on light fabrics. |
 | `reverse_buttons` | `roofs`, `screens`, `leds` (each `true` / `false`, default `false`). By default the up arrow closes a roof or screen and turns a LED on, and the down arrow does the opposite. Set a group to `true` to swap its arrows. |
 | `button_text` | `true` replaces the arrows with text: roof `CLOSE` (up) / `OPEN` (down), screen `UP` / `DOWN`, LED `ON` / `OFF`. The text follows the action, so with `reverse_buttons` the words swap places too. Default `false`. |
+| `automations[]` | Up to 5 Home Assistant automations shown as switches (with the automation icon) in an **Automate** section below the lighting. Each has `entity` (an `automation.*`, required) and `name` (the text; defaults to the automation's friendly name). Tapping the switch calls `automation.turn_on` / `automation.turn_off`. v1 configurations without this key show the five Camargue automations (freezing, snow, rain, wind, sunset); a new card from the picker starts with them too. |
 | `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
 | `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 

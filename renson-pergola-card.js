@@ -4,13 +4,22 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.6.0
+ * Version: 3.7.0
  */
 
-const CARD_VERSION = '3.6.0';
+const CARD_VERSION = '3.7.0';
 
 // Maximum number of devices the card can draw and control.
-const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
+const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 };
+
+// The Camargue automations used by v1 configurations and the new-card stub.
+const DEFAULT_AUTOMATIONS = [
+  { entity: 'automation.open_camargue_dak_when_freezing', name: 'OPEN the roofs 5% when it starts freezing' },
+  { entity: 'automation.open_camargue_dak_when_snowy', name: 'OPEN the roofs when it starts snowing' },
+  { entity: 'automation.close_calargue_dak_if_raining', name: 'CLOSE the roofs when raining' },
+  { entity: 'automation.close_camargue_screens_when_windy', name: 'CLOSE the screens when windy or wind gusts' },
+  { entity: 'automation.close_camargue_screens_when_sunset', name: 'CLOSE the screens at sunset' },
+];
 
 const ORIENTATIONS = ['vertical', 'horizontal'];
 
@@ -68,6 +77,7 @@ function tiltPct(stateObj) {
 //   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
 //   reverse_buttons: { roofs, screens, leds } swap the up / down arrows (default false)
 //   button_text: true shows text (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF) instead of arrows
+//   automations: [{ entity: automation.x, name }] (max 5) shown as switches in an "Automate" section
 //   show_person, screen_height (metres)
 //   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
 //   slats_color: colour of the roof slats (default RAL 9002); screen_color: screen fabric (default SC3030, anthracite)
@@ -310,12 +320,18 @@ function normalizeNew(raw) {
     };
   });
 
+  const automations = asList(raw.automations, 'automations', LIMITS.automations).map((a, i) => ({
+    entity: entityId(a, `automations[${i}]`).toString(),
+    name: (typeof a === 'object' && a.name) || '',
+  }));
+
   return {
     name: raw.name || 'Renson Pergola',
     subtitle: raw.subtitle || 'Renson · OverKiz',
     roofs,
     screens,
     leds,
+    automations,
     quick_set: normalizeQuickSet(raw.quick_set),
     options: normalizeOptions(raw),
     legacy: false,
@@ -352,6 +368,7 @@ function normalizeLegacy(raw) {
         slider: raw.led_right_slider || 'number.camargue_led_rec_my_position',
       },
     ],
+    automations: raw.automations === undefined ? DEFAULT_AUTOMATIONS : raw.automations,
     quick_set: raw.quick_set,
     show_person: raw.show_person,
     reverse_buttons: raw.reverse_buttons,
@@ -387,6 +404,7 @@ function toPlainConfig(cfg) {
     leds: cfg.leds.map((l) => strip({ light: l.light, name: l.name, roof: l.roof, position: l.position, my_button: l.my_button, slider: l.slider })),
     quick_set: { ...cfg.quick_set },
   };
+  if (cfg.automations.length) out.automations = cfg.automations.map((a) => strip({ entity: a.entity, name: a.name }));
   ['front', 'left', 'right'].forEach((side) => {
     if (cfg.screens[side].length) {
       out.screens[side] = cfg.screens[side].map((s) => strip({ entity: s.entity, name: s.name, width: s.width === undefined ? undefined : Math.round(s.width) }));
@@ -821,6 +839,7 @@ const ICONS = {
   home: 'M3 13h1v7c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-4h4v4c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-7h1c.55 0 1-.45 1-1 0-.28-.11-.53-.29-.71L12 3 3.29 11.29C3.11 11.47 3 11.72 3 12c0 .55.45 1 1 1z',
   screen: 'M4 3h16v2H4V3zm1 3h14v12H5V6zm-1 14h16v2H4v-2z',
   bulb: 'M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z',
+  robot: 'M12,2A2,2 0 0,1 14,4C14,4.74 13.6,5.39 13,5.73V7H14A7,7 0 0,1 21,14H22A1,1 0 0,1 23,15V18A1,1 0 0,1 22,19H21V20A2,2 0 0,1 19,22H5A2,2 0 0,1 3,20V19H2A1,1 0 0,1 1,18V15A1,1 0 0,1 2,14H3A7,7 0 0,1 10,7H11V5.73C10.4,5.39 10,4.74 10,4A2,2 0 0,1 12,2M7.5,13A2.5,2.5 0 0,0 5,15.5A2.5,2.5 0 0,0 7.5,18A2.5,2.5 0 0,0 10,15.5A2.5,2.5 0 0,0 7.5,13M16.5,13A2.5,2.5 0 0,0 14,15.5A2.5,2.5 0 0,0 16.5,18A2.5,2.5 0 0,0 19,15.5A2.5,2.5 0 0,0 16.5,13Z',
   up: 'M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z',
   down: 'M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z',
 };
@@ -887,6 +906,16 @@ const STYLES = `
   .led-slider { width: 100%; margin: 2px 0 0; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--surface2); outline: none; cursor: pointer; }
   .led-slider::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
   .led-slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; border: none; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
+  .auto-list { display: flex; flex-direction: column; gap: 6px; }
+  .auto-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--surface2); }
+  .auto-icon { width: 20px; height: 20px; flex: none; fill: var(--text-muted); }
+  .auto-icon.on { fill: var(--accent); }
+  .auto-label { flex: 1; font-size: 13px; color: var(--text); }
+  button.switch { flex: none; width: 38px; height: 22px; padding: 0; border: none; border-radius: 11px; position: relative; background: var(--divider-color, #666); cursor: pointer; }
+  button.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left 0.15s; }
+  button.switch.on { background: var(--accent); }
+  button.switch.on::after { left: 18px; }
+  button.switch:disabled { opacity: 0.4; cursor: default; }
   .quick-set-row { display: flex; gap: 6px; margin-top: 2px; }
   .quick-set-row button { flex: 1; width: auto; height: 28px; font-family: var(--mono); font-size: 11px; font-weight: 600; }
   .error { padding: 16px; color: #ef9a9a; font-size: 13px; }
@@ -927,6 +956,7 @@ class RensonPergolaCard extends HTMLElement {
     const ids = [];
     c.roofs.forEach((r) => ids.push(r.entity));
     ['front', 'left', 'right'].forEach((side) => c.screens[side].forEach((s) => ids.push(s.entity)));
+    c.automations.forEach((a) => ids.push(a.entity));
     c.leds.forEach((l) => {
       ids.push(l.light);
       if (l.slider) ids.push(l.slider);
@@ -1002,6 +1032,7 @@ class RensonPergolaCard extends HTMLElement {
           ${this._roofSection(m)}
           ${this._screenSection(m)}
           ${this._ledSection(m)}
+          ${this._automationSection()}
         </div>
       </ha-card>`;
   }
@@ -1093,6 +1124,26 @@ class RensonPergolaCard extends HTMLElement {
     return `<div class="section-label">Screens</div>${groups}${all}`;
   }
 
+  _automationSection() {
+    const list = this._cfg.automations;
+    if (!list.length) return '';
+    const rows = list
+      .map((a) => {
+        const obj = this._hass?.states?.[a.entity];
+        const on = obj?.state === 'on';
+        const unavailable = !obj || obj.state === 'unavailable';
+        const label = a.name || obj?.attributes?.friendly_name || a.entity;
+        return `
+          <div class="auto-row">
+            <svg viewBox="0 0 24 24" class="auto-icon ${on ? 'on' : ''}"><path d="${ICONS.robot}"/></svg>
+            <span class="auto-label">${esc(label)}</span>
+            <button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" title="${on ? 'Turn off' : 'Turn on'}" data-act="${on ? 'off' : 'on'}" data-kind="auto" data-entity="${esc(a.entity)}" ${unavailable ? 'disabled' : ''}></button>
+          </div>`;
+      })
+      .join('');
+    return `<div class="section-label">Automate</div><div class="auto-list">${rows}</div>`;
+  }
+
   _ledSection(m) {
     if (!m.leds.length) return '';
     const mode = this._cfg.quick_set.leds;
@@ -1152,6 +1203,8 @@ class RensonPergolaCard extends HTMLElement {
     } else if (kind === 'screen') {
       const svc = { open: 'open_cover', stop: 'stop_cover', close: 'close_cover' }[act];
       this._callService('cover', svc, entity);
+    } else if (kind === 'auto') {
+      this._callService('automation', act === 'on' ? 'turn_on' : 'turn_off', entity);
     } else if (kind === 'led') {
       if (act === 'on') this._callService('light', 'turn_on', entity);
       if (act === 'off') this._callService('light', 'turn_off', entity);
@@ -1208,6 +1261,7 @@ class RensonPergolaCard extends HTMLElement {
         { light: 'light.pergola_led_left', roof: 1, position: 60 },
         { light: 'light.pergola_led_right', roof: 1, position: 30 },
       ],
+      automations: DEFAULT_AUTOMATIONS.map((a) => ({ ...a })),
     };
   }
 }
@@ -1314,7 +1368,7 @@ class RensonPergolaCardEditor extends HTMLElement {
     return `<div class="f"><span>${esc(label)}</span><ha-entity-picker data-path="${path}" data-domain="${domain}"></ha-entity-picker></div>`;
   }
 
-  _group(title, listPath, max, itemHtml, addLabel) {
+  _group(title, listPath, max, itemHtml, addLabel, heading) {
     const list = getPath(this._config, listPath) || [];
     const items = list
       .map(
@@ -1326,7 +1380,7 @@ class RensonPergolaCardEditor extends HTMLElement {
       )
       .join('');
     const add = list.length < max ? `<button class="add" data-add="${listPath}">+ ${esc(addLabel)}</button>` : '';
-    return `<h3>${esc(title)}s <small>(max ${max})</small></h3>${items}${add}`;
+    return `<h3>${esc(heading || `${title}s`)} <small>(max ${max})</small></h3>${items}${add}`;
   }
 
   _render() {
@@ -1367,6 +1421,10 @@ class RensonPergolaCardEditor extends HTMLElement {
         ${this._picker('My button (optional)', `${p}.my_button`, 'button')}
         ${this._picker('Position slider (optional)', `${p}.slider`, 'number')}
       `, 'Add LED')}
+      ${this._group('Automation', 'automations', LIMITS.automations, (p) => `
+        ${this._picker('Automation', `${p}.entity`, 'automation')}
+        ${this._text('Text', `${p}.name`)}
+      `, 'Add automation', 'Automate')}
       <h3>Show or hide the Quick-set buttons</h3>
       ${this._quickSetBlock('roofs', 'Enable quick-set for the roof(s)', [['all', 'One row for all roofs'], ['each', 'One row for each roof']])}
       ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
