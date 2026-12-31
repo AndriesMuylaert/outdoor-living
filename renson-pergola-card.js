@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.7.0
+ * Version: 3.7.1
  */
 
-const CARD_VERSION = '3.7.0';
+const CARD_VERSION = '3.7.1';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 };
@@ -16,7 +16,7 @@ const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 
 const DEFAULT_AUTOMATIONS = [
   { entity: 'automation.open_camargue_dak_when_freezing', name: 'OPEN the roofs 5% when it starts freezing' },
   { entity: 'automation.open_camargue_dak_when_snowy', name: 'OPEN the roofs when it starts snowing' },
-  { entity: 'automation.close_calargue_dak_if_raining', name: 'CLOSE the roofs when raining' },
+  { entity: 'automation.close_camargue_dak_if_raining', name: 'CLOSE the roofs when raining' },
   { entity: 'automation.close_camargue_screens_when_windy', name: 'CLOSE the screens when windy or wind gusts' },
   { entity: 'automation.close_camargue_screens_when_sunset', name: 'CLOSE the screens at sunset' },
 ];
