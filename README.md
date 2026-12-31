@@ -510,6 +510,8 @@ The **My** button sends the OverKiz "preferred position" command, which works if
 
 ## Credits
 
+**Author:** [Andries Muylaert](https://github.com/AndriesMuylaert)
+
 This integration was made possible with the help of **[Claude](https://claude.ai)** from [Anthropic](https://www.anthropic.com).
 
 ## License
