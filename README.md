@@ -263,6 +263,173 @@ In the visual editor, the **Automate** group shows how many of the listed automa
 
 The new automation gets the name that matches your entity id, for example `automation.close_camargue_dak_if_raining` becomes "Close camargue dak if raining". Automations whose id matches none of these words are skipped. Open them in Home Assistant afterwards to adjust the conditions.
 
+### Example: the five Camargue automations
+
+These are the automations behind the default switches, taken from a working setup and written with entity ids instead of device ids. Paste them into `automations.yaml` (or create them in the UI from YAML) and adapt the entities: `weather.buienradar` is the weather entity, `cover.camargue_roof` the roof, `cover.camargue_screen_left` / `cover.camargue_screen_right` the screens and `input_boolean.automations` an optional master switch (remove that condition if you have none). The aliases are chosen so that Home Assistant gives them the entity ids used as card defaults, such as `automation.open_camargue_dak_when_freezing`. If your automations have other entity ids, rename them in the UI or list their ids under `automations:` in the card.
+
+```yaml
+- id: camargue_dak_open_when_freezing
+  alias: Open camargue dak when freezing
+  description: Opens the roof about 5% (2 seconds of tilt) when it starts freezing, so the slats do not freeze shut
+  triggers:
+    - trigger: numeric_state
+      entity_id: weather.buienradar
+      attribute: temperature
+      below: 1
+  conditions:
+    - condition: state
+      entity_id: input_boolean.automations
+      state: "on"
+    - condition: state
+      entity_id: cover.camargue_roof
+      state: closed
+  actions:
+    - action: cover.open_cover_tilt
+      target:
+        entity_id: cover.camargue_roof
+    - delay:
+        seconds: 2
+    - action: cover.stop_cover_tilt
+      target:
+        entity_id: cover.camargue_roof
+  mode: single
+
+- id: camargue_dak_open_when_snowy
+  alias: Open camargue dak when snowy
+  description: Opens the roof about 50% (10 seconds of tilt) when it starts snowing or when the wind gusts get strong
+  triggers:
+    - trigger: state
+      entity_id: weather.buienradar
+      to: snowy
+    - trigger: numeric_state
+      entity_id: weather.buienradar
+      attribute: wind_gust_speed
+      above: 75
+  conditions:
+    - condition: state
+      entity_id: input_boolean.automations
+      state: "on"
+    - condition: state
+      entity_id: cover.camargue_roof
+      state: closed
+  actions:
+    - action: cover.open_cover_tilt
+      target:
+        entity_id: cover.camargue_roof
+    - delay:
+        seconds: 10
+    - action: cover.stop_cover_tilt
+      target:
+        entity_id: cover.camargue_roof
+  mode: single
+
+- id: camargue_dak_close_if_raining
+  alias: Close camargue dak if raining
+  description: Closes the roof when it rains, unless the wind gusts are strong
+  triggers:
+    - trigger: state
+      entity_id: weather.buienradar
+      to:
+        - pouring
+        - rainy
+  conditions:
+    - condition: state
+      entity_id: input_boolean.automations
+      state: "on"
+    - condition: state
+      entity_id: cover.camargue_roof
+      state: open
+    - condition: numeric_state
+      entity_id: weather.buienradar
+      attribute: wind_gust_speed
+      below: 75
+  actions:
+    - action: cover.close_cover_tilt
+      target:
+        entity_id: cover.camargue_roof
+  mode: single
+
+- id: camargue_screens_close_when_windy
+  alias: Close camargue screens when windy
+  description: Closes the screens that are open when it is windy or the wind speed is high
+  triggers:
+    - trigger: state
+      entity_id: weather.buienradar
+      to: windy
+    - trigger: numeric_state
+      entity_id: weather.buienradar
+      attribute: wind_speed
+      above: 40
+  conditions:
+    - condition: state
+      entity_id: input_boolean.automations
+      state: "on"
+  actions:
+    - if:
+        - condition: state
+          entity_id: cover.camargue_screen_left
+          state: open
+      then:
+        - action: cover.close_cover
+          target:
+            entity_id: cover.camargue_screen_left
+    - if:
+        - condition: state
+          entity_id: cover.camargue_screen_right
+          state: open
+      then:
+        - action: cover.close_cover
+          target:
+            entity_id: cover.camargue_screen_right
+  mode: single
+
+- id: camargue_screens_close_when_sunset
+  alias: Close camargue screens when sunset
+  description: Closes the screens that are open at sunset
+  triggers:
+    - trigger: sun
+      event: sunset
+      offset: 0
+  conditions:
+    - condition: state
+      entity_id: input_boolean.automations
+      state: "on"
+  actions:
+    - if:
+        - condition: state
+          entity_id: cover.camargue_screen_left
+          state: open
+      then:
+        - action: cover.close_cover
+          target:
+            entity_id: cover.camargue_screen_left
+    - if:
+        - condition: state
+          entity_id: cover.camargue_screen_right
+          state: open
+      then:
+        - action: cover.close_cover
+          target:
+            entity_id: cover.camargue_screen_right
+  mode: single
+```
+
+The matching card configuration:
+
+```yaml
+automations:
+  - entity: automation.open_camargue_dak_when_freezing
+    name: OPEN the roofs 5% when it starts freezing
+  - entity: automation.open_camargue_dak_when_snowy
+    name: OPEN the roofs when it starts snowing
+  - entity: automation.close_camargue_dak_if_raining
+    name: CLOSE the roofs when raining
+  - entity: automation.close_camargue_screens_when_windy
+    name: CLOSE the screens when windy or wind gusts
+  - entity: automation.close_camargue_screens_when_sunset
+    name: CLOSE the screens at sunset
+```
+
 ## Example configurations
 
 **A. Compact:** 1 roof, 1 front screen, 1 LED
