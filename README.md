@@ -18,7 +18,7 @@ A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the
 - **Screens:** open / My (stop) / close with live % readout, for the front (with widths), left and right.
 - **LEDs:** on / My (preferred position) / off, plus an optional position slider.
 - **Quick-set rows:** one-tap 0 / 25 / 50 / 75 / 100 % for all roofs and screens, and Off / My (~50%) / On for the LEDs.
-- **Automate:** up to 5 automations as on/off switches with your own text.
+- **Automate:** up to 5 automations as on/off switches with your own text and the automation's own icon, plus a button in the editor that creates the missing ones.
 - **Visual editor** to add and remove roofs, screens and LEDs.
 - **Backwards compatible:** v1 configurations keep working without changes.
 - **Colours:** frame and posts (default `RAL 9008`, structure anthracite), roof slats (default `RAL 9002`) and screen fabric (default Sergé `SC3030` charcoal / antraciet) are each configurable. Frame and slats take a RAL code or a `#hex` value, the screens a Sergé fabric reference of the Renson fabric guide or a `#hex` value.
@@ -124,11 +124,14 @@ automations:                   # optional, up to 5 switches in an "Automate" sec
     name: OPEN the roofs 5% when it starts freezing
   - entity: automation.close_camargue_screens_when_sunset
     name: CLOSE the screens at sunset
-automation_settings:           # optional, used by the editor's "Create the missing automations" button
-  weather: weather.home        # weather entity used by the generated automations
-  freeze_temp: 0               # freezing when the temperature drops below this
-  wind_speed: 30               # windy above this wind speed
-  wind_gust: 50                # windy above this wind gust
+automation_settings:           # optional, used by the editor's "Create the missing automations" button (values shown are the defaults)
+  weather: weather.buienradar  # weather entity used by the generated automations
+  master_switch: input_boolean.automations  # automations only run when this is on (empty = no condition)
+  freeze_temp: 1               # freezing when the temperature drops below this
+  freeze_open_seconds: 2       # roof opens for this many seconds of tilt when freezing
+  snow_open_seconds: 10        # roof opens for this many seconds of tilt when snowing
+  wind_speed: 40               # windy above this wind speed
+  wind_gust: 75                # strong gusts above this (snow opens the roof, rain does not close it)
 button_text: false             # true = text instead of arrows (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF)
 transparent_background: true   # follow the Home Assistant theme (default true)
 ```
@@ -150,7 +153,7 @@ transparent_background: true   # follow the Home Assistant theme (default true)
 | `reverse_buttons` | `roofs`, `screens`, `leds` (each `true` / `false`, default `false`). By default the up arrow closes a roof or screen and turns a LED on, and the down arrow does the opposite. Set a group to `true` to swap its arrows. |
 | `button_text` | `true` replaces the arrows with text: roof `CLOSE` (up) / `OPEN` (down), screen `UP` / `DOWN`, LED `ON` / `OFF`. The text follows the action, so with `reverse_buttons` the words swap places too. Default `false`. |
 | `automations[]` | Up to 5 Home Assistant automations shown as switches (with the automation icon) in an **Automate** section below the lighting. Each has `entity` (an `automation.*`, required) and `name` (the text; defaults to the automation's friendly name). Tapping the switch calls `automation.turn_on` / `automation.turn_off`. v1 configurations without this key show the five Camargue automations (freezing, snow, rain, wind, sunset); a new card from the picker starts with them too. |
-| `automation_settings` | `weather` (default `weather.home`), `freeze_temp` (0), `wind_speed` (30) and `wind_gust` (50). Only used when the editor creates the missing automations. Use the units of your weather entity. |
+| `automation_settings` | `weather` (default `weather.buienradar`), `master_switch` (`input_boolean.automations`, empty for none), `freeze_temp` (1), `freeze_open_seconds` (2), `snow_open_seconds` (10), `wind_speed` (40) and `wind_gust` (75). Only used when the editor creates the missing automations. Use the units of your weather entity. |
 | `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
 | `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 
@@ -251,17 +254,17 @@ OverKiz entity IDs are generated from the device names you configured in the Som
 
 ### Creating the automations
 
-In the visual editor, the **Automate** group shows how many of the listed automations exist. Choose your weather entity, check the thresholds and press **Create the missing automations**. The card then creates each missing automation in Home Assistant (this needs an administrator account) and reloads the automations. Existing automations are never changed. The kind is recognised from the entity id:
+In the visual editor, the **Automate** group shows how many of the listed automations exist. Check the weather entity, the optional master switch and the thresholds (they start with the Camargue values) and press **Create the missing automations**. The card then creates each missing automation in Home Assistant (this needs an administrator account) and reloads the automations. Existing automations are never changed. The result is exactly the YAML of the example below, with the roofs and screens of your card filled in. The kind is recognised from the entity id:
 
-| Entity id contains | Trigger | Action |
-|---|---|---|
-| `freez` | weather temperature below `freeze_temp` | roofs: tilt to 5% |
-| `snow` | weather state becomes `snowy` / `snowy-rainy` | roofs: open tilt |
-| `rain` | weather state becomes `rainy` / `pouring` / `lightning-rainy` | roofs: close tilt |
-| `wind` | weather `wind_speed` above `wind_speed`, or `wind_gust_speed` above `wind_gust` | screens: close |
-| `sunset` | sun sets | screens: close |
+| Entity id contains | Trigger | Condition | Action |
+|---|---|---|---|
+| `freez` | temperature below `freeze_temp` | roofs closed | open tilt, wait `freeze_open_seconds`, stop |
+| `snow` | weather becomes `snowy`, or `wind_gust_speed` above `wind_gust` | roofs closed | open tilt, wait `snow_open_seconds`, stop |
+| `rain` | weather becomes `pouring` / `rainy` | roofs open and `wind_gust_speed` below `wind_gust` | close tilt |
+| `wind` | weather becomes `windy`, or `wind_speed` above `wind_speed` | | each screen that is open: close |
+| `sunset` | sun sets | | each screen that is open: close |
 
-The new automation gets the name that matches your entity id, for example `automation.close_camargue_dak_if_raining` becomes "Close camargue dak if raining". Automations whose id matches none of these words are skipped. Open them in Home Assistant afterwards to adjust the conditions.
+All of them also need the master switch to be on (when one is set). The new automation gets the name that matches your entity id, for example `automation.close_camargue_dak_if_raining` becomes "Close camargue dak if raining". Automations whose id matches none of these words are skipped. Open the created automations in Home Assistant afterwards to adjust them.
 
 ### Example: the five Camargue automations
 

@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.8.0
+ * Version: 3.9.0
  */
 
-const CARD_VERSION = '3.8.0';
+const CARD_VERSION = '3.9.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 };
@@ -78,7 +78,8 @@ function tiltPct(stateObj) {
 //   reverse_buttons: { roofs, screens, leds } swap the up / down arrows (default false)
 //   button_text: true shows text (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF) instead of arrows
 //   automations: [{ entity: automation.x, name }] (max 5) shown as switches in an "Automate" section
-//   automation_settings: { weather, freeze_temp, wind_speed, wind_gust } used by the editor to create missing automations
+//   automation_settings: { weather, master_switch, freeze_temp, freeze_open_seconds, snow_open_seconds, wind_speed, wind_gust }
+//     used by the editor to create missing automations (defaults are the Camargue values)
 //   show_person, screen_height (metres)
 //   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
 //   slats_color: colour of the roof slats (default RAL 9002); screen_color: screen fabric (default SC3030, anthracite)
@@ -252,14 +253,27 @@ function normalizeReverse(raw) {
 }
 
 // Settings used when the editor creates the missing automations.
-const DEFAULT_AUTOMATION_SETTINGS = { weather: 'weather.home', freeze_temp: 0, wind_speed: 30, wind_gust: 50 };
+const DEFAULT_AUTOMATION_SETTINGS = {
+  weather: 'weather.buienradar',
+  master_switch: 'input_boolean.automations',
+  freeze_temp: 1,
+  freeze_open_seconds: 2,
+  snow_open_seconds: 10,
+  wind_speed: 40,
+  wind_gust: 75,
+};
 function normalizeAutomationSettings(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
+  const d = DEFAULT_AUTOMATION_SETTINGS;
+  const text = (v, def) => (v === undefined || v === null ? def : String(v).trim());
   return {
-    weather: typeof r.weather === 'string' && r.weather ? r.weather : DEFAULT_AUTOMATION_SETTINGS.weather,
-    freeze_temp: num(r.freeze_temp, DEFAULT_AUTOMATION_SETTINGS.freeze_temp),
-    wind_speed: num(r.wind_speed, DEFAULT_AUTOMATION_SETTINGS.wind_speed),
-    wind_gust: num(r.wind_gust, DEFAULT_AUTOMATION_SETTINGS.wind_gust),
+    weather: text(r.weather, d.weather) || d.weather,
+    master_switch: text(r.master_switch, d.master_switch), // empty = no master switch condition
+    freeze_temp: num(r.freeze_temp, d.freeze_temp),
+    freeze_open_seconds: num(r.freeze_open_seconds, d.freeze_open_seconds),
+    snow_open_seconds: num(r.snow_open_seconds, d.snow_open_seconds),
+    wind_speed: num(r.wind_speed, d.wind_speed),
+    wind_gust: num(r.wind_gust, d.wind_gust),
   };
 }
 
@@ -287,37 +301,60 @@ function buildAutomation(entity, name, cfg, settingsRaw) {
   const screens = [...(sc.front || []), ...(sc.left || []), ...(sc.right || [])].map((x) => x.entity).filter(Boolean);
   const objectId = String(entity).replace(/^automation\./, '');
   const alias = objectId.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
-  const cover = (service, entities, data) => ({ action: `cover.${service}`, target: { entity_id: entities }, ...(data ? { data } : {}) });
+  const target = (ids) => ({ entity_id: ids.length === 1 ? ids[0] : ids });
+  const master = st.master_switch ? [{ condition: 'state', entity_id: st.master_switch, state: 'on' }] : [];
+  const roofIs = (state) => ({ condition: 'state', entity_id: target(roofs).entity_id, state });
+  let description;
   let triggers;
+  let conditions;
   let actions;
-  if (kind === 'freezing') {
+  if (kind === 'freezing' || kind === 'snowing') {
     if (!roofs.length) return { skip: 'no roof configured' };
-    triggers = [{ trigger: 'numeric_state', entity_id: st.weather, attribute: 'temperature', below: st.freeze_temp }];
-    actions = [cover('set_cover_tilt_position', roofs, { tilt_position: 5 })];
-  } else if (kind === 'snowing') {
-    if (!roofs.length) return { skip: 'no roof configured' };
-    triggers = [{ trigger: 'state', entity_id: st.weather, to: ['snowy', 'snowy-rainy'] }];
-    actions = [cover('open_cover_tilt', roofs)];
+    const secs = kind === 'freezing' ? st.freeze_open_seconds : st.snow_open_seconds;
+    description = kind === 'freezing'
+      ? `Opens the roof a little (${secs} seconds of tilt) when it starts freezing, so the slats do not freeze shut`
+      : `Opens the roof about halfway (${secs} seconds of tilt) when it starts snowing or the wind gusts get strong`;
+    triggers = kind === 'freezing'
+      ? [{ trigger: 'numeric_state', entity_id: st.weather, attribute: 'temperature', below: st.freeze_temp }]
+      : [
+          { trigger: 'state', entity_id: st.weather, to: 'snowy' },
+          { trigger: 'numeric_state', entity_id: st.weather, attribute: 'wind_gust_speed', above: st.wind_gust },
+        ];
+    conditions = [...master, roofIs('closed')];
+    actions = [
+      { action: 'cover.open_cover_tilt', target: target(roofs) },
+      { delay: { seconds: secs } },
+      { action: 'cover.stop_cover_tilt', target: target(roofs) },
+    ];
   } else if (kind === 'raining') {
     if (!roofs.length) return { skip: 'no roof configured' };
-    triggers = [{ trigger: 'state', entity_id: st.weather, to: ['rainy', 'pouring', 'lightning-rainy'] }];
-    actions = [cover('close_cover_tilt', roofs)];
-  } else if (kind === 'windy') {
-    if (!screens.length) return { skip: 'no screen configured' };
-    triggers = [
-      { trigger: 'numeric_state', entity_id: st.weather, attribute: 'wind_speed', above: st.wind_speed },
-      { trigger: 'numeric_state', entity_id: st.weather, attribute: 'wind_gust_speed', above: st.wind_gust },
+    description = 'Closes the roof when it rains, unless the wind gusts are strong';
+    triggers = [{ trigger: 'state', entity_id: st.weather, to: ['pouring', 'rainy'] }];
+    conditions = [
+      ...master,
+      roofIs('open'),
+      { condition: 'numeric_state', entity_id: st.weather, attribute: 'wind_gust_speed', below: st.wind_gust },
     ];
-    actions = [cover('close_cover', screens)];
+    actions = [{ action: 'cover.close_cover_tilt', target: target(roofs) }];
   } else {
     if (!screens.length) return { skip: 'no screen configured' };
-    triggers = [{ trigger: 'sun', event: 'sunset' }];
-    actions = [cover('close_cover', screens)];
+    const windy = kind === 'windy';
+    description = windy
+      ? 'Closes the screens that are open when it is windy or the wind speed is high'
+      : 'Closes the screens that are open at sunset';
+    triggers = windy
+      ? [
+          { trigger: 'state', entity_id: st.weather, to: 'windy' },
+          { trigger: 'numeric_state', entity_id: st.weather, attribute: 'wind_speed', above: st.wind_speed },
+        ]
+      : [{ trigger: 'sun', event: 'sunset', offset: 0 }];
+    conditions = master;
+    actions = screens.map((id) => ({
+      if: [{ condition: 'state', entity_id: id, state: 'open' }],
+      then: [{ action: 'cover.close_cover', target: { entity_id: id } }],
+    }));
   }
-  return {
-    id: `renson_pergola_${objectId}`,
-    body: { alias, description: `${name || alias} - created by the Renson Pergola Card`, mode: 'single', triggers, conditions: [], actions },
-  };
+  return { id: `renson_pergola_${objectId}`, body: { alias, description, mode: 'single', triggers, conditions, actions } };
 }
 
 function normalizeOptions(raw) {
@@ -983,8 +1020,8 @@ const STYLES = `
   .led-slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent2); cursor: pointer; border: none; box-shadow: 0 0 4px rgba(255,213,79,0.6); }
   .auto-list { display: flex; flex-direction: column; gap: 6px; }
   .auto-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--surface2); }
-  .auto-icon { width: 20px; height: 20px; flex: none; fill: var(--text-muted); }
-  .auto-icon.on { fill: var(--accent); }
+  .auto-icon { width: 20px; height: 20px; flex: none; fill: var(--text-muted); color: var(--text-muted); --mdc-icon-size: 20px; display: inline-flex; }
+  .auto-icon.on { fill: var(--accent); color: var(--accent); }
   .auto-label { flex: 1; font-size: 13px; color: var(--text); }
   button.switch { flex: none; width: 38px; height: 22px; padding: 0; border: none; border-radius: 11px; position: relative; background: var(--divider-color, #666); cursor: pointer; }
   button.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left 0.15s; }
@@ -1208,9 +1245,14 @@ class RensonPergolaCard extends HTMLElement {
         const on = obj?.state === 'on';
         const unavailable = !obj || obj.state === 'unavailable';
         const label = a.name || obj?.attributes?.friendly_name || a.entity;
+        // The icon set on the automation itself (mdi:...), else the default automation icon.
+        const own = obj?.attributes?.icon;
+        const icon = own
+          ? `<ha-icon class="auto-icon ${on ? 'on' : ''}" icon="${esc(own)}"></ha-icon>`
+          : `<svg viewBox="0 0 24 24" class="auto-icon ${on ? 'on' : ''}"><path d="${ICONS.robot}"/></svg>`;
         return `
           <div class="auto-row">
-            <svg viewBox="0 0 24 24" class="auto-icon ${on ? 'on' : ''}"><path d="${ICONS.robot}"/></svg>
+            ${icon}
             <span class="auto-label">${esc(label)}</span>
             <button class="switch ${on ? 'on' : ''}" role="switch" aria-checked="${on}" title="${on ? 'Turn off' : 'Turn on'}" data-act="${on ? 'off' : 'on'}" data-kind="auto" data-entity="${esc(a.entity)}" ${unavailable ? 'disabled' : ''}></button>
           </div>`;
@@ -1460,8 +1502,16 @@ class RensonPergolaCardEditor extends HTMLElement {
     );
   }
 
-  _text(label, path, type = 'text', extra = '') {
+  // Value shown for a field: the configured one, else the default of an automation setting.
+  _value(path) {
     const v = getPath(this._config, path);
+    if (v !== undefined) return v;
+    const m = /^automation_settings\.(\w+)$/.exec(path);
+    return m ? DEFAULT_AUTOMATION_SETTINGS[m[1]] : undefined;
+  }
+
+  _text(label, path, type = 'text', extra = '') {
+    const v = this._value(path);
     return `<label class="f"><span>${esc(label)}</span><input data-path="${path}" data-type="${type}" type="${type}" value="${esc(v ?? '')}" ${extra}/></label>`;
   }
 
@@ -1558,9 +1608,12 @@ class RensonPergolaCardEditor extends HTMLElement {
         <b>Create missing automations</b>
         <small>Creates the automations above that do not exist in Home Assistant yet (freezing, snow, rain, wind and sunset), using the roofs and screens of this card.</small>
         ${this._picker('Weather entity', 'automation_settings.weather', 'weather')}
+        ${this._picker('Master switch (optional, the automations only run when it is on)', 'automation_settings.master_switch', 'input_boolean')}
         ${this._text('Freezing below (temperature)', 'automation_settings.freeze_temp', 'number', 'step="any"')}
+        ${this._text('Freezing: open the roof for (seconds)', 'automation_settings.freeze_open_seconds', 'number', 'min="1" step="1"')}
+        ${this._text('Snow: open the roof for (seconds)', 'automation_settings.snow_open_seconds', 'number', 'min="1" step="1"')}
         ${this._text('Windy above (wind speed)', 'automation_settings.wind_speed', 'number', 'step="any"')}
-        ${this._text('Windy above (wind gust)', 'automation_settings.wind_gust', 'number', 'step="any"')}
+        ${this._text('Strong gusts above (wind gust)', 'automation_settings.wind_gust', 'number', 'step="any"')}
         <div class="auto-status"></div>
         <button class="add" data-create-automations>Create the missing automations</button>
         <div class="auto-result"></div>
@@ -1586,7 +1639,7 @@ class RensonPergolaCardEditor extends HTMLElement {
 
     this.shadowRoot.querySelectorAll('ha-entity-picker').forEach((p) => {
       p.hass = this._hass;
-      p.value = getPath(this._config, p.dataset.path) || '';
+      p.value = this._value(p.dataset.path) || '';
       p.includeDomains = [p.dataset.domain];
       p.allowCustomEntity = true;
       p.addEventListener('value-changed', (e) => {
@@ -1599,6 +1652,8 @@ class RensonPergolaCardEditor extends HTMLElement {
 
   _update(path, value) {
     setPath(this._config, path, value);
+    // An emptied master switch must stay empty (no condition), not fall back to the default.
+    if (path === 'automation_settings.master_switch' && value === '') this._config.automation_settings.master_switch = '';
     this._emit();
     this._updateAutoStatus();
   }
