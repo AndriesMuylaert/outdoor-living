@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.4.0
+ * Version: 3.4.1
  */
 
-const CARD_VERSION = '3.4.0';
+const CARD_VERSION = '3.4.1';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -1013,9 +1013,9 @@ class RensonPergolaCard extends HTMLElement {
   _coverButtons(kind, entity, openTitle, closeTitle) {
     const a = (act) => `data-act="${act}" data-kind="${kind}" data-entity="${esc(entity)}"`;
     return (
-      this._btn(a('open'), openTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`) +
+      this._btn(a('close'), closeTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`) +
       this._btn(a('stop'), 'Stop (My)', MY_ICON) +
-      this._btn(a('close'), closeTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)
+      this._btn(a('open'), openTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)
     );
   }
 
