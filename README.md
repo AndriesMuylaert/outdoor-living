@@ -1,14 +1,20 @@
 # 🌿 Renson Pergola Card
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dark_logo.png">
+  <img src="docs/logo.png" alt="Pergola Card for RENSON Camargue" width="480">
+</picture>
+
 > **This integration was made possible with the help of [Claude](https://claude.ai) from Anthropic.**
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
-[![Default](https://img.shields.io/badge/Default-Integration-blue.svg?style=for-the-badge&logo=homeassistant&logoColor=white)](https://www.home-assistant.io)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Andries%20Muylaert-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://www.buymeacoffee.com/AndriesMuylaert)
 
 [![Open your Home Assistant instance and open this repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=AndriesMuylaert&repository=outdoor-living&category=plugin)
 
 A configurable Home Assistant Lovelace card for **Renson pergolas** (such as the Camargue) using the [OverKiz](https://www.home-assistant.io/integrations/overkiz/) integration. Describe your own pergola — roofs, screens and LEDs — and the card draws and controls exactly that.
+
+> *RENSON* and *Camargue* are registered trademarks of the Renson group. This card is an independent project and is not affiliated with or endorsed by Renson. Use it at your own risk.
 
 ## Features
 
