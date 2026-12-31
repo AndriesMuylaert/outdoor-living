@@ -515,3 +515,9 @@ This integration was fully generated with **[Claude](https://claude.ai)** by [An
 ## License
 
 MIT
+
+## Support
+
+Do you enjoy this project? You can support me by buying me a coffee ☕ Scan the QR code or click it. Thank you!
+
+[![QR code to buy Andries Muylaert a coffee](./docs/buymeacoffee-qr.png)](https://www.buymeacoffee.com/AndriesMuylaert)
