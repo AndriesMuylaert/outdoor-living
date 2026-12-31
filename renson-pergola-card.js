@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.7.1
+ * Version: 3.8.0
  */
 
-const CARD_VERSION = '3.7.1';
+const CARD_VERSION = '3.8.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 };
@@ -78,6 +78,7 @@ function tiltPct(stateObj) {
 //   reverse_buttons: { roofs, screens, leds } swap the up / down arrows (default false)
 //   button_text: true shows text (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF) instead of arrows
 //   automations: [{ entity: automation.x, name }] (max 5) shown as switches in an "Automate" section
+//   automation_settings: { weather, freeze_temp, wind_speed, wind_gust } used by the editor to create missing automations
 //   show_person, screen_height (metres)
 //   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
 //   slats_color: colour of the roof slats (default RAL 9002); screen_color: screen fabric (default SC3030, anthracite)
@@ -250,11 +251,81 @@ function normalizeReverse(raw) {
   return { roofs: r.roofs === true, screens: r.screens === true, leds: r.leds === true };
 }
 
+// Settings used when the editor creates the missing automations.
+const DEFAULT_AUTOMATION_SETTINGS = { weather: 'weather.home', freeze_temp: 0, wind_speed: 30, wind_gust: 50 };
+function normalizeAutomationSettings(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return {
+    weather: typeof r.weather === 'string' && r.weather ? r.weather : DEFAULT_AUTOMATION_SETTINGS.weather,
+    freeze_temp: num(r.freeze_temp, DEFAULT_AUTOMATION_SETTINGS.freeze_temp),
+    wind_speed: num(r.wind_speed, DEFAULT_AUTOMATION_SETTINGS.wind_speed),
+    wind_gust: num(r.wind_gust, DEFAULT_AUTOMATION_SETTINGS.wind_gust),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Automation templates. The editor can create the five default automations in
+// Home Assistant when they do not exist yet. The kind is recognised from the
+// entity id, the entity id of a new automation comes from its alias.
+const automationKind = (entity) => {
+  const id = String(entity).replace(/^automation\./, '');
+  if (/freez/.test(id)) return 'freezing';
+  if (/snow/.test(id)) return 'snowing';
+  if (/rain/.test(id)) return 'raining';
+  if (/wind/.test(id)) return 'windy';
+  if (/sunset/.test(id)) return 'sunset';
+  return null;
+};
+
+// cfg: plain card config (roofs, screens); returns { id, body } or { skip: reason }
+function buildAutomation(entity, name, cfg, settingsRaw) {
+  const st = normalizeAutomationSettings(settingsRaw);
+  const kind = automationKind(entity);
+  if (!kind) return { skip: 'no template for this automation' };
+  const roofs = (cfg.roofs || []).map((r) => r.entity).filter(Boolean);
+  const sc = cfg.screens || {};
+  const screens = [...(sc.front || []), ...(sc.left || []), ...(sc.right || [])].map((x) => x.entity).filter(Boolean);
+  const objectId = String(entity).replace(/^automation\./, '');
+  const alias = objectId.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  const cover = (service, entities, data) => ({ action: `cover.${service}`, target: { entity_id: entities }, ...(data ? { data } : {}) });
+  let triggers;
+  let actions;
+  if (kind === 'freezing') {
+    if (!roofs.length) return { skip: 'no roof configured' };
+    triggers = [{ trigger: 'numeric_state', entity_id: st.weather, attribute: 'temperature', below: st.freeze_temp }];
+    actions = [cover('set_cover_tilt_position', roofs, { tilt_position: 5 })];
+  } else if (kind === 'snowing') {
+    if (!roofs.length) return { skip: 'no roof configured' };
+    triggers = [{ trigger: 'state', entity_id: st.weather, to: ['snowy', 'snowy-rainy'] }];
+    actions = [cover('open_cover_tilt', roofs)];
+  } else if (kind === 'raining') {
+    if (!roofs.length) return { skip: 'no roof configured' };
+    triggers = [{ trigger: 'state', entity_id: st.weather, to: ['rainy', 'pouring', 'lightning-rainy'] }];
+    actions = [cover('close_cover_tilt', roofs)];
+  } else if (kind === 'windy') {
+    if (!screens.length) return { skip: 'no screen configured' };
+    triggers = [
+      { trigger: 'numeric_state', entity_id: st.weather, attribute: 'wind_speed', above: st.wind_speed },
+      { trigger: 'numeric_state', entity_id: st.weather, attribute: 'wind_gust_speed', above: st.wind_gust },
+    ];
+    actions = [cover('close_cover', screens)];
+  } else {
+    if (!screens.length) return { skip: 'no screen configured' };
+    triggers = [{ trigger: 'sun', event: 'sunset' }];
+    actions = [cover('close_cover', screens)];
+  }
+  return {
+    id: `renson_pergola_${objectId}`,
+    body: { alias, description: `${name || alias} - created by the Renson Pergola Card`, mode: 'single', triggers, conditions: [], actions },
+  };
+}
+
 function normalizeOptions(raw) {
   const height = num(raw.screen_height, 3);
   return {
     show_person: raw.show_person === true,
     reverse_buttons: normalizeReverse(raw.reverse_buttons),
+    automation_settings: normalizeAutomationSettings(raw.automation_settings),
     button_text: raw.button_text === true,
     screen_height: height > 0 ? height : 3,
     light_effect: raw.light_effect !== false,
@@ -372,6 +443,7 @@ function normalizeLegacy(raw) {
     quick_set: raw.quick_set,
     show_person: raw.show_person,
     reverse_buttons: raw.reverse_buttons,
+    automation_settings: raw.automation_settings,
     button_text: raw.button_text,
     screen_height: raw.screen_height,
     light_effect: raw.light_effect,
@@ -414,6 +486,9 @@ function toPlainConfig(cfg) {
   const rev = Object.fromEntries(Object.entries(cfg.options.reverse_buttons).filter(([, v]) => v));
   if (Object.keys(rev).length) out.reverse_buttons = rev;
   if (cfg.options.button_text) out.button_text = true;
+  const dflt = normalizeAutomationSettings(undefined);
+  const as = Object.fromEntries(Object.entries(cfg.options.automation_settings).filter(([k, v]) => v !== dflt[k]));
+  if (Object.keys(as).length) out.automation_settings = as;
   if (cfg.options.screen_height !== 3) out.screen_height = cfg.options.screen_height;
   if (cfg.options.show_nature === false) out.show_nature = false;
   if (cfg.options.transparent_background === false) out.transparent_background = false;
@@ -1326,6 +1401,57 @@ class RensonPergolaCardEditor extends HTMLElement {
     this.shadowRoot.querySelectorAll('ha-entity-picker').forEach((p) => {
       p.hass = hass;
     });
+    this._updateAutoStatus();
+  }
+
+  // Automations from the list that are not known to Home Assistant yet.
+  _missingAutomations() {
+    const list = (this._config.automations || []).filter((a) => a && a.entity);
+    return list.filter((a) => !this._hass?.states?.[a.entity]);
+  }
+
+  _updateAutoStatus() {
+    const box = this.shadowRoot.querySelector('.auto-status');
+    if (!box) return;
+    const list = (this._config.automations || []).filter((a) => a && a.entity);
+    const missing = this._missingAutomations();
+    box.textContent = !this._hass
+      ? ''
+      : missing.length
+        ? `${list.length - missing.length} of ${list.length} exist. Missing: ${missing.map((a) => a.entity.replace(/^automation\./, '')).join(', ')}`
+        : list.length ? `All ${list.length} automations exist.` : 'No automations configured.';
+    const btn = this.shadowRoot.querySelector('[data-create-automations]');
+    if (btn) btn.disabled = !this._hass || !missing.length;
+  }
+
+  async _createAutomations() {
+    const out = this.shadowRoot.querySelector('.auto-result');
+    const missing = this._missingAutomations();
+    const lines = [];
+    let created = 0;
+    for (const a of missing) {
+      const r = buildAutomation(a.entity, a.name, this._config, this._config.automation_settings);
+      if (r.skip) {
+        lines.push(`Skipped ${a.entity}: ${r.skip}`);
+        continue;
+      }
+      try {
+        await this._hass.callApi('POST', `config/automation/config/${r.id}`, r.body);
+        created += 1;
+        lines.push(`Created ${a.entity}`);
+      } catch (err) {
+        lines.push(`Failed ${a.entity}: ${err?.body?.message || err?.message || err} (an administrator account is needed)`);
+      }
+    }
+    if (created) {
+      try {
+        await this._hass.callService('automation', 'reload');
+      } catch (err) {
+        lines.push('Reload the automations from Developer tools if they do not show up.');
+      }
+    }
+    if (out) out.textContent = lines.join('\n') || 'Nothing to create.';
+    this._updateAutoStatus();
   }
 
   _emit() {
@@ -1396,6 +1522,9 @@ class RensonPergolaCardEditor extends HTMLElement {
         .f.row { flex-direction: row; align-items: center; gap: 8px; }
         .f input[type=text], .f input[type=number], .f select { padding: 8px; border-radius: 6px; border: 1px solid var(--divider-color, #888); background: var(--card-background-color, #fff); color: var(--primary-text-color, #000); }
         .f.sub { margin-left: 28px; }
+        .auto-create { margin-top: 10px; padding: 8px 10px; border: 1px dashed var(--divider-color, #888); border-radius: 8px; font-size: 13px; }
+        .auto-create small { display: block; opacity: 0.7; margin: 2px 0 4px; }
+        .auto-result { margin-top: 6px; font-size: 12px; white-space: pre-line; }
         .f small { opacity: 0.6; }
         .item { border: 1px solid var(--divider-color, #888); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
         .item-head { display: flex; justify-content: space-between; align-items: center; }
@@ -1425,6 +1554,17 @@ class RensonPergolaCardEditor extends HTMLElement {
         ${this._picker('Automation', `${p}.entity`, 'automation')}
         ${this._text('Text', `${p}.name`)}
       `, 'Add automation', 'Automate')}
+      <div class="auto-create">
+        <b>Create missing automations</b>
+        <small>Creates the automations above that do not exist in Home Assistant yet (freezing, snow, rain, wind and sunset), using the roofs and screens of this card.</small>
+        ${this._picker('Weather entity', 'automation_settings.weather', 'weather')}
+        ${this._text('Freezing below (temperature)', 'automation_settings.freeze_temp', 'number', 'step="any"')}
+        ${this._text('Windy above (wind speed)', 'automation_settings.wind_speed', 'number', 'step="any"')}
+        ${this._text('Windy above (wind gust)', 'automation_settings.wind_gust', 'number', 'step="any"')}
+        <div class="auto-status"></div>
+        <button class="add" data-create-automations>Create the missing automations</button>
+        <div class="auto-result"></div>
+      </div>
       <h3>Show or hide the Quick-set buttons</h3>
       ${this._quickSetBlock('roofs', 'Enable quick-set for the roof(s)', [['all', 'One row for all roofs'], ['each', 'One row for each roof']])}
       ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
@@ -1454,11 +1594,13 @@ class RensonPergolaCardEditor extends HTMLElement {
         this._update(p.dataset.path, e.detail.value || '');
       });
     });
+    this._updateAutoStatus();
   }
 
   _update(path, value) {
     setPath(this._config, path, value);
     this._emit();
+    this._updateAutoStatus();
   }
 
   _onInput(e) {
@@ -1492,6 +1634,10 @@ class RensonPergolaCardEditor extends HTMLElement {
   _onClick(e) {
     const btn = e.target.closest?.('button');
     if (!btn) return;
+    if (btn.hasAttribute('data-create-automations')) {
+      if (!btn.disabled) this._createAutomations();
+      return;
+    }
     if (btn.dataset.add) {
       const listPath = btn.dataset.add;
       let list = getPath(this._config, listPath);
