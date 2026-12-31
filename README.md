@@ -106,6 +106,10 @@ color: RAL 9008                # optional, frame and posts (RAL code or #hex), d
 slats_color: RAL 9002          # optional, roof slats, default RAL 9002
 screen_color: SC3030           # optional, Sergé fabric reference (default SC3030), or #hex
 show_nature: true              # trees, shrubs, flowers (default true)
+reverse_buttons:               # swap the up / down arrows per group (default false)
+  roofs: false
+  screens: false
+  leds: false
 transparent_background: true   # follow the Home Assistant theme (default true)
 ```
 
@@ -123,6 +127,7 @@ transparent_background: true   # follow the Home Assistant theme (default true)
 | `color` | Colour of the posts and the roof frame: a RAL code (`RAL 7016`, `ral7016` or `7016`) from the table below, or any `#rrggbb` / `#rgb` value. Default is `RAL 9008` (structure anthracite grey). |
 | `slats_color` | Colour of the roof slats, same formats as `color`. Default is `RAL 9002`. Very dark colours are lightened a little in the drawing so the slats stay visible. |
 | `screen_color` | Screen fabric: a Sergé glass-fibre reference from the Renson fabric guide (default `SC3030`, charcoal / antraciet) from the table below, written like `SC3030`, `sc 3030` or `SC5 3030`, or any `#hex` value. The percentage text switches to dark on light fabrics. |
+| `reverse_buttons` | `roofs`, `screens`, `leds` (each `true` / `false`, default `false`). By default the up arrow closes a roof or screen and turns a LED on, and the down arrow does the opposite. Set a group to `true` to swap its arrows. |
 | `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
 | `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 

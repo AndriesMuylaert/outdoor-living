@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.4.1
+ * Version: 3.5.0
  */
 
-const CARD_VERSION = '3.4.1';
+const CARD_VERSION = '3.5.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -66,6 +66,7 @@ function tiltPct(stateObj) {
 //              right: [{ entity, name? }]          (max 1) }
 //   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
 //   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
+//   reverse_buttons: { roofs, screens, leds } swap the up / down arrows (default false)
 //   show_person, screen_height (metres)
 //   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
 //   slats_color: colour of the roof slats (default RAL 9002); screen_color: screen fabric (default SC3030, anthracite)
@@ -232,10 +233,17 @@ function parseScreenColor(v) {
   }
 }
 
+// Swaps the up / down arrows per group: { roofs, screens, leds } (all false by default).
+function normalizeReverse(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  return { roofs: r.roofs === true, screens: r.screens === true, leds: r.leds === true };
+}
+
 function normalizeOptions(raw) {
   const height = num(raw.screen_height, 3);
   return {
     show_person: raw.show_person === true,
+    reverse_buttons: normalizeReverse(raw.reverse_buttons),
     screen_height: height > 0 ? height : 3,
     light_effect: raw.light_effect !== false,
     show_nature: raw.show_nature !== false,
@@ -344,6 +352,7 @@ function normalizeLegacy(raw) {
     ],
     quick_set: raw.quick_set,
     show_person: raw.show_person,
+    reverse_buttons: raw.reverse_buttons,
     screen_height: raw.screen_height,
     light_effect: raw.light_effect,
     show_nature: raw.show_nature,
@@ -381,6 +390,8 @@ function toPlainConfig(cfg) {
     }
   });
   if (cfg.options.show_person) out.show_person = true;
+  const rev = Object.fromEntries(Object.entries(cfg.options.reverse_buttons).filter(([, v]) => v));
+  if (Object.keys(rev).length) out.reverse_buttons = rev;
   if (cfg.options.screen_height !== 3) out.screen_height = cfg.options.screen_height;
   if (cfg.options.show_nature === false) out.show_nature = false;
   if (cfg.options.transparent_background === false) out.transparent_background = false;
@@ -1012,11 +1023,12 @@ class RensonPergolaCard extends HTMLElement {
 
   _coverButtons(kind, entity, openTitle, closeTitle) {
     const a = (act) => `data-act="${act}" data-kind="${kind}" data-entity="${esc(entity)}"`;
-    return (
-      this._btn(a('close'), closeTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`) +
-      this._btn(a('stop'), 'Stop (My)', MY_ICON) +
-      this._btn(a('open'), openTitle, `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)
-    );
+    const rev = this._cfg.options.reverse_buttons[kind === 'roof' ? 'roofs' : 'screens'];
+    const icon = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+    // Default: up arrow = close, down arrow = open. reverse_buttons swaps them.
+    const up = rev ? ['open', openTitle] : ['close', closeTitle];
+    const down = rev ? ['close', closeTitle] : ['open', openTitle];
+    return this._btn(a(up[0]), up[1], icon(ICONS.up)) + this._btn(a('stop'), 'Stop (My)', MY_ICON) + this._btn(a(down[0]), down[1], icon(ICONS.down));
   }
 
   _quickRow(target, pcts) {
@@ -1077,6 +1089,7 @@ class RensonPergolaCard extends HTMLElement {
   _ledSection(m) {
     if (!m.leds.length) return '';
     const mode = this._cfg.quick_set.leds;
+    const revLed = this._cfg.options.reverse_buttons.leds;
     const rows = m.leds
       .map((l, i) => {
         const a = (act) => `data-act="${act}" data-kind="led" data-entity="${esc(l.light)}"`;
@@ -1098,9 +1111,9 @@ class RensonPergolaCard extends HTMLElement {
             </div>
             ${slider}
             <div class="ctrl-btns">
-              ${this._btn(a('on'), 'Turn on', `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`)}
+              ${this._btn(a(revLed ? 'off' : 'on'), revLed ? 'Turn off' : 'Turn on', `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`)}
               ${my}
-              ${this._btn(a('off'), 'Turn off', `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)}
+              ${this._btn(a(revLed ? 'on' : 'off'), revLed ? 'Turn on' : 'Turn off', `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)}
             </div>
             ${mode === 'each' ? this._quickRow(`led:${i}`, QUICK_LED_PCTS) : ''}
           </div>`;
@@ -1350,6 +1363,10 @@ class RensonPergolaCardEditor extends HTMLElement {
       ${this._quickSetBlock('roofs', 'Enable quick-set for the roof(s)', [['all', 'One row for all roofs'], ['each', 'One row for each roof']])}
       ${this._quickSetBlock('screens', 'Enable quick-set for the screen(s)', [['all', 'One row for all screens'], ['each', 'One row for each screen'], ['grouped', 'One row for the front screen(s) and one row for each side screen(s)']])}
       ${this._quickSetBlock('leds', 'Enable quick-set for the LED(s)', [['all', 'One row for all LEDs'], ['each', 'One row for each LED']])}
+      <h3>Buttons</h3>
+      ${this._check('Reverse the up / down buttons of the roof(s)', 'reverse_buttons.roofs', false)}
+      ${this._check('Reverse the up / down buttons of the screen(s)', 'reverse_buttons.screens', false)}
+      ${this._check('Reverse the up / down buttons of the LED(s)', 'reverse_buttons.leds', false)}
       <h3>Display</h3>
       ${this._select('Frame and posts colour (RAL)', 'color', colorOptions(c.color, DEFAULT_COLOR), DEFAULT_COLOR)}
       ${this._select('Roof slats colour (RAL)', 'slats_color', colorOptions(c.slats_color, DEFAULT_SLATS), DEFAULT_SLATS)}
