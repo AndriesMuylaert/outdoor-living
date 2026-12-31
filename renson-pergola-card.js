@@ -7,7 +7,7 @@
  * Version: 3.9.1
  */
 
-const CARD_VERSION = '3.9.1';
+const CARD_VERSION = '3.9.2';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 };
