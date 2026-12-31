@@ -121,9 +121,9 @@ reverse_buttons:               # swap the up / down arrows per group (default fa
   leds: false
 automations:                   # optional, up to 5 switches in an "Automate" section
   - entity: automation.open_camargue_dak_when_freezing
-    name: OPEN the roofs 5% when it starts freezing
+    name: OPEN the ROOF 5% when it starts freezing
   - entity: automation.close_camargue_screens_when_sunset
-    name: CLOSE the screens at sunset
+    name: CLOSE the SCREENS at sunset
 automation_settings:           # optional, used by the editor's "Create the missing automations" button (values shown are the defaults)
   weather: weather.buienradar  # weather entity used by the generated automations
   master_switch: input_boolean.automations  # automations only run when this is on (empty = no condition)
@@ -422,15 +422,15 @@ The matching card configuration:
 ```yaml
 automations:
   - entity: automation.open_camargue_dak_when_freezing
-    name: OPEN the roofs 5% when it starts freezing
+    name: OPEN the ROOF 5% when it starts freezing
   - entity: automation.open_camargue_dak_when_snowy
-    name: OPEN the roofs when it starts snowing
+    name: OPEN the ROOF when it starts snowing
   - entity: automation.close_camargue_dak_if_raining
-    name: CLOSE the roofs when raining
+    name: CLOSE the ROOF when raining
   - entity: automation.close_camargue_screens_when_windy
-    name: CLOSE the screens when windy or wind gusts
+    name: CLOSE the SCREENS when windy or wind gusts
   - entity: automation.close_camargue_screens_when_sunset
-    name: CLOSE the screens at sunset
+    name: CLOSE the SCREENS at sunset
 ```
 
 ## Example configurations

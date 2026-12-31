@@ -4,21 +4,21 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.9.0
+ * Version: 3.9.1
  */
 
-const CARD_VERSION = '3.9.0';
+const CARD_VERSION = '3.9.1';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3, automations: 5 };
 
 // The Camargue automations used by v1 configurations and the new-card stub.
 const DEFAULT_AUTOMATIONS = [
-  { entity: 'automation.open_camargue_dak_when_freezing', name: 'OPEN the roofs 5% when it starts freezing' },
-  { entity: 'automation.open_camargue_dak_when_snowy', name: 'OPEN the roofs when it starts snowing' },
-  { entity: 'automation.close_camargue_dak_if_raining', name: 'CLOSE the roofs when raining' },
-  { entity: 'automation.close_camargue_screens_when_windy', name: 'CLOSE the screens when windy or wind gusts' },
-  { entity: 'automation.close_camargue_screens_when_sunset', name: 'CLOSE the screens at sunset' },
+  { entity: 'automation.open_camargue_dak_when_freezing', name: 'OPEN the ROOF 5% when it starts freezing' },
+  { entity: 'automation.open_camargue_dak_when_snowy', name: 'OPEN the ROOF when it starts snowing' },
+  { entity: 'automation.close_camargue_dak_if_raining', name: 'CLOSE the ROOF when raining' },
+  { entity: 'automation.close_camargue_screens_when_windy', name: 'CLOSE the SCREENS when windy or wind gusts' },
+  { entity: 'automation.close_camargue_screens_when_sunset', name: 'CLOSE the SCREENS at sunset' },
 ];
 
 const ORIENTATIONS = ['vertical', 'horizontal'];
