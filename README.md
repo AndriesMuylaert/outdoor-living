@@ -110,6 +110,7 @@ reverse_buttons:               # swap the up / down arrows per group (default fa
   roofs: false
   screens: false
   leds: false
+button_text: false             # true = text instead of arrows (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF)
 transparent_background: true   # follow the Home Assistant theme (default true)
 ```
 
@@ -128,6 +129,7 @@ transparent_background: true   # follow the Home Assistant theme (default true)
 | `slats_color` | Colour of the roof slats, same formats as `color`. Default is `RAL 9002`. Very dark colours are lightened a little in the drawing so the slats stay visible. |
 | `screen_color` | Screen fabric: a Sergé glass-fibre reference from the Renson fabric guide (default `SC3030`, charcoal / antraciet) from the table below, written like `SC3030`, `sc 3030` or `SC5 3030`, or any `#hex` value. The percentage text switches to dark on light fabrics. |
 | `reverse_buttons` | `roofs`, `screens`, `leds` (each `true` / `false`, default `false`). By default the up arrow closes a roof or screen and turns a LED on, and the down arrow does the opposite. Set a group to `true` to swap its arrows. |
+| `button_text` | `true` replaces the arrows with text: roof `CLOSE` (up) / `OPEN` (down), screen `UP` / `DOWN`, LED `ON` / `OFF`. The text follows the action, so with `reverse_buttons` the words swap places too. Default `false`. |
 | `show_nature` | `true` (default) draws trees, shrubs, flowers and a flagstone edge around the pergola, `false` draws only the pergola on a ground line. |
 | `transparent_background` | `true` (default) gives the card no background of its own, so it follows your Home Assistant theme and dashboard. `false` uses the normal card background of your theme. |
 

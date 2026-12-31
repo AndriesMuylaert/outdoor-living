@@ -4,10 +4,10 @@
  * via the OverKiz integration.
  *
  * GitHub: https://github.com/AndriesMuylaert/outdoor-living
- * Version: 3.5.0
+ * Version: 3.6.0
  */
 
-const CARD_VERSION = '3.5.0';
+const CARD_VERSION = '3.6.0';
 
 // Maximum number of devices the card can draw and control.
 const LIMITS = { roofs: 2, front: 2, left: 1, right: 1, leds: 3 };
@@ -67,6 +67,7 @@ function tiltPct(stateObj) {
 //   leds:    [{ light, name?, roof?: 1|2, position?: 0-100, my_button?, slider? }] (max 3)
 //   quick_set: { roofs: all|each|false, screens: all|each|grouped|false, leds: all|each|false }
 //   reverse_buttons: { roofs, screens, leds } swap the up / down arrows (default false)
+//   button_text: true shows text (roof CLOSE/OPEN, screen UP/DOWN, LED ON/OFF) instead of arrows
 //   show_person, screen_height (metres)
 //   color: RAL code ("RAL 7016", "7016") or #hex for the pergola frame and slats (default RAL 9008)
 //   slats_color: colour of the roof slats (default RAL 9002); screen_color: screen fabric (default SC3030, anthracite)
@@ -244,6 +245,7 @@ function normalizeOptions(raw) {
   return {
     show_person: raw.show_person === true,
     reverse_buttons: normalizeReverse(raw.reverse_buttons),
+    button_text: raw.button_text === true,
     screen_height: height > 0 ? height : 3,
     light_effect: raw.light_effect !== false,
     show_nature: raw.show_nature !== false,
@@ -353,6 +355,7 @@ function normalizeLegacy(raw) {
     quick_set: raw.quick_set,
     show_person: raw.show_person,
     reverse_buttons: raw.reverse_buttons,
+    button_text: raw.button_text,
     screen_height: raw.screen_height,
     light_effect: raw.light_effect,
     show_nature: raw.show_nature,
@@ -392,6 +395,7 @@ function toPlainConfig(cfg) {
   if (cfg.options.show_person) out.show_person = true;
   const rev = Object.fromEntries(Object.entries(cfg.options.reverse_buttons).filter(([, v]) => v));
   if (Object.keys(rev).length) out.reverse_buttons = rev;
+  if (cfg.options.button_text) out.button_text = true;
   if (cfg.options.screen_height !== 3) out.screen_height = cfg.options.screen_height;
   if (cfg.options.show_nature === false) out.show_nature = false;
   if (cfg.options.transparent_background === false) out.transparent_background = false;
@@ -877,6 +881,7 @@ const STYLES = `
   button:active { background: var(--accent); border-color: var(--accent); color: #000; transform: scale(0.95); }
   button:disabled { opacity: 0.35; cursor: default; }
   .ctrl-btns button { flex: 1; height: 30px; }
+  button .btn-text { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; }
   button svg { width: 14px; height: 14px; fill: currentColor; }
   button svg.somfy-my-icon { width: 18px; height: 18px; }
   .led-slider { width: 100%; margin: 2px 0 0; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: var(--surface2); outline: none; cursor: pointer; }
@@ -1024,11 +1029,13 @@ class RensonPergolaCard extends HTMLElement {
   _coverButtons(kind, entity, openTitle, closeTitle) {
     const a = (act) => `data-act="${act}" data-kind="${kind}" data-entity="${esc(entity)}"`;
     const rev = this._cfg.options.reverse_buttons[kind === 'roof' ? 'roofs' : 'screens'];
-    const icon = (d) => `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
+    const text = this._cfg.options.button_text;
+    const words = kind === 'roof' ? { close: 'CLOSE', open: 'OPEN' } : { close: 'UP', open: 'DOWN' };
+    const icon = (d, act) => (text ? `<span class="btn-text">${words[act]}</span>` : `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`);
     // Default: up arrow = close, down arrow = open. reverse_buttons swaps them.
     const up = rev ? ['open', openTitle] : ['close', closeTitle];
     const down = rev ? ['close', closeTitle] : ['open', openTitle];
-    return this._btn(a(up[0]), up[1], icon(ICONS.up)) + this._btn(a('stop'), 'Stop (My)', MY_ICON) + this._btn(a(down[0]), down[1], icon(ICONS.down));
+    return this._btn(a(up[0]), up[1], icon(ICONS.up, up[0])) + this._btn(a('stop'), 'Stop (My)', MY_ICON) + this._btn(a(down[0]), down[1], icon(ICONS.down, down[0]));
   }
 
   _quickRow(target, pcts) {
@@ -1090,6 +1097,7 @@ class RensonPergolaCard extends HTMLElement {
     if (!m.leds.length) return '';
     const mode = this._cfg.quick_set.leds;
     const revLed = this._cfg.options.reverse_buttons.leds;
+    const ledFace = (d, word) => (this._cfg.options.button_text ? `<span class="btn-text">${word}</span>` : `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`);
     const rows = m.leds
       .map((l, i) => {
         const a = (act) => `data-act="${act}" data-kind="led" data-entity="${esc(l.light)}"`;
@@ -1111,9 +1119,9 @@ class RensonPergolaCard extends HTMLElement {
             </div>
             ${slider}
             <div class="ctrl-btns">
-              ${this._btn(a(revLed ? 'off' : 'on'), revLed ? 'Turn off' : 'Turn on', `<svg viewBox="0 0 24 24"><path d="${ICONS.up}"/></svg>`)}
+              ${this._btn(a(revLed ? 'off' : 'on'), revLed ? 'Turn off' : 'Turn on', ledFace(ICONS.up, revLed ? 'OFF' : 'ON'))}
               ${my}
-              ${this._btn(a(revLed ? 'on' : 'off'), revLed ? 'Turn on' : 'Turn off', `<svg viewBox="0 0 24 24"><path d="${ICONS.down}"/></svg>`)}
+              ${this._btn(a(revLed ? 'on' : 'off'), revLed ? 'Turn on' : 'Turn off', ledFace(ICONS.down, revLed ? 'ON' : 'OFF'))}
             </div>
             ${mode === 'each' ? this._quickRow(`led:${i}`, QUICK_LED_PCTS) : ''}
           </div>`;
@@ -1367,6 +1375,7 @@ class RensonPergolaCardEditor extends HTMLElement {
       ${this._check('Reverse the up / down buttons of the roof(s)', 'reverse_buttons.roofs', false)}
       ${this._check('Reverse the up / down buttons of the screen(s)', 'reverse_buttons.screens', false)}
       ${this._check('Reverse the up / down buttons of the LED(s)', 'reverse_buttons.leds', false)}
+      ${this._check('Show text instead of arrows on the buttons (roof CLOSE / OPEN, screen UP / DOWN, LED ON / OFF)', 'button_text', false)}
       <h3>Display</h3>
       ${this._select('Frame and posts colour (RAL)', 'color', colorOptions(c.color, DEFAULT_COLOR), DEFAULT_COLOR)}
       ${this._select('Roof slats colour (RAL)', 'slats_color', colorOptions(c.slats_color, DEFAULT_SLATS), DEFAULT_SLATS)}
