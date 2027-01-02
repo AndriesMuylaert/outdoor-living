@@ -1,11 +1,12 @@
 You are building a HACS custom Lovelace card for Home Assistant called "Renson Pergola Card".
-Repository: AndriesMuylaert/outdoor-living. Single file: renson-pergola-card.js (vanilla JS, no build step, no external libraries, no external fonts). Also deliver README.md, hacs.json, icon.svg and docs/*.png.
+Repository: AndriesMuylaert/outdoor-living. Single file: renson-pergola-card.js (vanilla JS, no build step, no external libraries, no external fonts). Also deliver README.md, hacs.json, LICENSE (MIT, Andries Muylaert), icon.svg, docs/*.png (previews, logo.png and dark_logo.png, buymeacoffee-qr.png) and GitHub workflows.
 
 GOAL
 One configurable card for a Renson pergola (for example the Camargue) controlled through the OverKiz integration. The user describes the pergola in YAML or in a visual editor, and the card draws it live in front view and controls it.
 
 HOME ASSISTANT
-Core 2026.12, vanilla custom element with Shadow DOM, setConfig / set hass / getCardSize, getConfigElement / getStubConfig, a visual editor that fires config-changed (use ha-entity-picker), registration in window.customCards, console banner with version.
+Core 2026.12, vanilla custom element with Shadow DOM, setConfig / set hass / getCardSize, getConfigElement / getStubConfig, a visual editor that fires config-changed (use ha-entity-picker), registration in window.customCards, console banner with version (const CARD_VERSION, currently 3.9.2; keep it equal to the release tag).
+hacs.json: name "Renson Camargue Pergola Card", content_in_root false, render_readme true, filename renson-pergola-card.js, homeassistant "2023.1.0". No description key (HACS takes the description from the GitHub repository).
 
 CONFIGURATION (schema v2)
 - roofs[]: max 2. entity (cover), name, orientation vertical | horizontal, width (%).
@@ -48,5 +49,11 @@ STYLING
 
 QUALITY
 - Test with jsdom (legacy mapping, limits, every service call, quick-set modes, labels, colour parsing, nature switch, editor behaviour) and rasterise the SVG with cairosvg for visual checks. State honestly what could not be verified in a real Home Assistant.
-- README: features, preview images, HACS and manual install, YAML configuration with an options table, RAL table, entity ID table, three example configurations (compact, current Camargue, large), controls reference, quick-set table, behaviour notes, upgrade notes from v1. Mention that the integration was generated with Claude.
-- Work on a branch, run the tests, then merge to main when asked. Releases are made by the repository owner through the release workflow.
+- README header: the title, then a <picture> with docs/dark_logo.png for the dark colour scheme and docs/logo.png otherwise (width 480). The logo is an original landscape image: "Pergola Card" with the subtitle "for RENSON® Camargue®", no Renson logo or artwork. Then the Claude line "This integration was made possible with the help of Claude from Anthropic.", the HACS Custom and Buy Me A Coffee (AndriesMuylaert) badges, no "Default" badge, and the my.home-assistant button to open the repository in HACS (category plugin).
+- Trademark notice under the introduction: *RENSON* and *Camargue* are registered trademarks of the Renson group; independent project, not affiliated with or endorsed by Renson; use at your own risk.
+- README body: features, preview images, HACS and manual install, YAML configuration with an options table, screen fabrics, RAL table, entity ID table, creating the automations (with the five Camargue automations as YAML), three example configurations (compact, current Camargue, large), controls reference, quick-set table, behaviour notes, requirements, upgrade notes from v1, Credits (author and the Claude credit), License (MIT), Support with docs/buymeacoffee-qr.png linked to buymeacoffee.com/AndriesMuylaert.
+
+WORKFLOWS
+- validate.yaml: on push, pull_request, workflow_dispatch and weekly; hacs/action@main with category plugin, must pass.
+- release.yaml: workflow_dispatch only, with an input version (the tag, for example v3.9.2); when that release does not exist, gh release create <tag> --target <sha> --title <tag> --generate-notes. Raise CARD_VERSION first.
+- Work on a branch, run the tests, then merge to main when asked. Releases are made by the repository owner through the release workflow, after validation passed.
